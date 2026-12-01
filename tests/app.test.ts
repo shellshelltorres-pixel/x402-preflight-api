@@ -48,9 +48,33 @@ describe("PreFlight402 Hono App & x402 Integration", () => {
 
     const rootRes = await app.request("https://preflight.example.com/");
     expect(rootRes.status).toBe(200);
+    expect(rootRes.headers.get("content-type")).toContain("application/json");
     const rootJson = (await rootRes.json()) as { walletConfigured: boolean; payTo: string };
     expect(rootJson.walletConfigured).toBe(true);
     expect(rootJson.payTo).toBe(TEST_COLD_WALLET);
+
+    const htmlRes = await app.request("https://preflight.example.com/", {
+      headers: { accept: "text/html,application/xhtml+xml" },
+    });
+    expect(htmlRes.status).toBe(200);
+    expect(htmlRes.headers.get("content-type")).toContain("text/html");
+    expect(htmlRes.headers.get("vary")).toContain("Accept");
+    const htmlBody = await htmlRes.text();
+    expect(htmlBody).toContain("PreFlight402");
+    expect(htmlBody).toContain("application/ld+json");
+    expect(htmlBody).toContain("/mcp");
+
+    const robotsRes = await app.request("https://preflight.example.com/robots.txt");
+    expect(robotsRes.status).toBe(200);
+    expect(await robotsRes.text()).toContain("Sitemap: https://preflight.example.com/sitemap.xml");
+
+    const sitemapRes = await app.request("https://preflight.example.com/sitemap.xml");
+    expect(sitemapRes.status).toBe(200);
+    expect(sitemapRes.headers.get("content-type")).toContain("application/xml");
+    const sitemapXml = await sitemapRes.text();
+    expect(sitemapXml).toContain("/llms.txt");
+    expect(sitemapXml).toContain("/openapi.json");
+    expect(sitemapXml).toContain("/.well-known/mcp/server-card.json");
 
     const healthRes = await app.request("https://preflight.example.com/health");
     expect(healthRes.status).toBe(200);

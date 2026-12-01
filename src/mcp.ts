@@ -46,6 +46,7 @@ export interface McpToolDefinition {
   title: string;
   description: string;
   inputSchema: Record<string, unknown>;
+  outputSchema: Record<string, unknown>;
   annotations: {
     readOnlyHint: boolean;
     destructiveHint: boolean;
@@ -66,6 +67,10 @@ const PAID_TOOL_SLUGS: Record<string, ToolSlug> = {
   gas_oracle: "gas-oracle",
 };
 
+function catalogOutputSchema(slug: ToolSlug): Record<string, unknown> {
+  return findCatalogEntry(slug)?.outputSchema ?? { type: "object", properties: {} };
+}
+
 export const MCP_TOOL_DEFINITIONS: McpToolDefinition[] = [
   {
     name: "preflight_catalog",
@@ -76,6 +81,29 @@ export const MCP_TOOL_DEFINITIONS: McpToolDefinition[] = [
       type: "object",
       properties: {},
       additionalProperties: false,
+    },
+    outputSchema: {
+      type: "object",
+      properties: {
+        name: { type: "string", description: "API name" },
+        network: { type: "string", description: "CAIP-2 payment network ID" },
+        asset: { type: "string", description: "Settlement token symbol (USDC)" },
+        payTo: { type: ["string", "null"], description: "Cold wallet payout address" },
+        supportedChains: { type: "array", items: { type: "string" } },
+        mcpEndpoint: { type: "string" },
+        openapiUrl: { type: "string" },
+        tools: { type: "array", items: { type: "object" } },
+      },
+      required: [
+        "name",
+        "network",
+        "asset",
+        "payTo",
+        "supportedChains",
+        "mcpEndpoint",
+        "openapiUrl",
+        "tools",
+      ],
     },
     annotations: {
       readOnlyHint: true,
@@ -109,6 +137,19 @@ export const MCP_TOOL_DEFINITIONS: McpToolDefinition[] = [
       required: ["tool"],
       additionalProperties: false,
     },
+    outputSchema: {
+      type: "object",
+      properties: {
+        sample: { type: "boolean", description: "Always true for sample responses" },
+        tool: { type: "string", description: "Catalog slug of the previewed tool" },
+        endpoint: { type: "string", description: "Full paid HTTP GET endpoint URL" },
+        price: { type: "string", description: "Formatted USD price" },
+        priceUsd: { type: "number", description: "Numeric USD price per call" },
+        network: { type: "string", description: "CAIP-2 payment network ID" },
+        data: { type: "object", description: "Sample JSON report payload" },
+      },
+      required: ["sample", "tool", "endpoint", "price", "priceUsd", "network", "data"],
+    },
     annotations: {
       readOnlyHint: true,
       destructiveHint: false,
@@ -138,6 +179,7 @@ export const MCP_TOOL_DEFINITIONS: McpToolDefinition[] = [
       required: ["address"],
       additionalProperties: false,
     },
+    outputSchema: catalogOutputSchema("token-safety"),
     annotations: {
       readOnlyHint: true,
       destructiveHint: false,
@@ -167,6 +209,7 @@ export const MCP_TOOL_DEFINITIONS: McpToolDefinition[] = [
       required: ["address"],
       additionalProperties: false,
     },
+    outputSchema: catalogOutputSchema("dex-spread"),
     annotations: {
       readOnlyHint: true,
       destructiveHint: false,
@@ -196,6 +239,7 @@ export const MCP_TOOL_DEFINITIONS: McpToolDefinition[] = [
       required: ["address"],
       additionalProperties: false,
     },
+    outputSchema: catalogOutputSchema("wallet-profile"),
     annotations: {
       readOnlyHint: true,
       destructiveHint: false,
@@ -220,6 +264,7 @@ export const MCP_TOOL_DEFINITIONS: McpToolDefinition[] = [
       required: ["url"],
       additionalProperties: false,
     },
+    outputSchema: catalogOutputSchema("x402-audit"),
     annotations: {
       readOnlyHint: true,
       destructiveHint: false,
@@ -261,6 +306,7 @@ export const MCP_TOOL_DEFINITIONS: McpToolDefinition[] = [
       required: ["address"],
       additionalProperties: false,
     },
+    outputSchema: catalogOutputSchema("trade-preflight"),
     annotations: {
       readOnlyHint: true,
       destructiveHint: false,
@@ -294,6 +340,7 @@ export const MCP_TOOL_DEFINITIONS: McpToolDefinition[] = [
       required: ["addresses"],
       additionalProperties: false,
     },
+    outputSchema: catalogOutputSchema("token-batch"),
     annotations: {
       readOnlyHint: true,
       destructiveHint: false,
@@ -318,6 +365,7 @@ export const MCP_TOOL_DEFINITIONS: McpToolDefinition[] = [
       },
       additionalProperties: false,
     },
+    outputSchema: catalogOutputSchema("gas-oracle"),
     annotations: {
       readOnlyHint: true,
       destructiveHint: false,

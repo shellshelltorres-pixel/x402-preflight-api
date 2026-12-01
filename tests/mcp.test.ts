@@ -231,7 +231,13 @@ describe("PreFlight402 Streamable HTTP MCP Server & Discovery Cards", () => {
     const listRes = await postMcp(app, { jsonrpc: "2.0", id: 3, method: "tools/list" });
     expect(listRes.status).toBe(200);
     const listJson = (await listRes.json()) as {
-      result: { tools: Array<{ name: string; annotations: { readOnlyHint: boolean } }> };
+      result: {
+        tools: Array<{
+          name: string;
+          annotations: { readOnlyHint: boolean };
+          outputSchema?: { type?: string; properties?: Record<string, unknown> };
+        }>;
+      };
     };
     expect(listJson.result.tools).toHaveLength(9);
     expect(listJson.result.tools.map((t) => t.name)).toEqual([
@@ -247,6 +253,8 @@ describe("PreFlight402 Streamable HTTP MCP Server & Discovery Cards", () => {
     ]);
     for (const tool of listJson.result.tools) {
       expect(tool.annotations.readOnlyHint).toBe(true);
+      expect(tool.outputSchema?.type).toBe("object");
+      expect(Object.keys(tool.outputSchema?.properties ?? {}).length).toBeGreaterThan(0);
     }
 
     const parseErrRes = await postMcp(app, "{broken json");

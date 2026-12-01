@@ -58,6 +58,32 @@ async function main() {
   }
   console.log("  [PASS] GET /llms.txt -> 200 text");
 
+  const robotsRes = await assertOk("/robots.txt");
+  const robotsText = await robotsRes.text();
+  if (!robotsText.includes("sitemap.xml")) {
+    throw new Error("/robots.txt missing sitemap.xml reference");
+  }
+  console.log("  [PASS] GET /robots.txt -> 200 text");
+
+  const sitemapRes = await assertOk("/sitemap.xml");
+  const sitemapXml = await sitemapRes.text();
+  if (!sitemapXml.includes("<urlset")) {
+    throw new Error("/sitemap.xml missing <urlset");
+  }
+  console.log("  [PASS] GET /sitemap.xml -> 200 XML");
+
+  const htmlRes = await fetch(`${baseUrl}/`, {
+    headers: { accept: "text/html,application/xhtml+xml" },
+  });
+  if (htmlRes.status !== 200 || !(htmlRes.headers.get("content-type") || "").includes("text/html")) {
+    throw new Error(`Expected 200 text/html on GET /, got ${htmlRes.status}`);
+  }
+  const htmlBody = await htmlRes.text();
+  if (!htmlBody.includes("PreFlight402")) {
+    throw new Error("HTML landing page missing PreFlight402 title");
+  }
+  console.log("  [PASS] GET / (Accept: text/html) -> 200 HTML landing page");
+
   const paidPaths = [
     "/v1/token-safety?chain=base&address=0x833589fcd6edb6e08f4c7c32d4f71b54bda02913",
     "/v1/dex-spread?chain=base&address=0x4200000000000000000000000000000000000006",
@@ -128,7 +154,12 @@ async function main() {
   if (!Array.isArray(mcpList.result?.tools) || mcpList.result.tools.length !== 9) {
     throw new Error(`Expected 9 MCP tools, got ${mcpList.result?.tools?.length}`);
   }
-  console.log("  [PASS] POST /mcp tools/list -> 9 tools");
+  for (const tool of mcpList.result.tools) {
+    if (tool.outputSchema?.type !== "object") {
+      throw new Error(`MCP tool ${tool.name} missing outputSchema.type='object'`);
+    }
+  }
+  console.log("  [PASS] POST /mcp tools/list -> 9 tools with outputSchema");
 
   const mcpCat = await postMcp({
     jsonrpc: "2.0",

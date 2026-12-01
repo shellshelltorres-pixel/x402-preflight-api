@@ -38,6 +38,7 @@ import {
   usdToUsdcAtomic,
 } from "./config/catalog.js";
 import { createMcpHandler } from "./mcp.js";
+import { buildLandingHtml, buildRobotsTxt, buildSitemapXml } from "./landing.js";
 import {
   SsrfValidationError,
   UpstreamHttpError,
@@ -355,6 +356,18 @@ export function createApp(config: AppConfig, deps: AppDeps = {}) {
 
   app.get("/", (c) => {
     const origin = resolvePublicOrigin(c.req.url, config.basePublicUrl);
+    c.header("Vary", "Accept");
+    const accept = (c.req.header("accept") ?? "").toLowerCase();
+    const wantsHtml = accept.includes("text/html") && !accept.includes("application/json");
+    if (wantsHtml) {
+      return c.html(
+        buildLandingHtml({
+          origin,
+          network: config.network,
+          payTo: walletConfigured ? config.payToAddress : null,
+        })
+      );
+    }
     return c.json({
       name: "PreFlight402",
       description:
@@ -380,6 +393,19 @@ export function createApp(config: AppConfig, deps: AppDeps = {}) {
         agentCard: `${origin}/.well-known/agent-card.json`,
       },
     });
+  });
+
+  app.get("/robots.txt", (c) => {
+    const origin = resolvePublicOrigin(c.req.url, config.basePublicUrl);
+    c.header("Cache-Control", "public, max-age=86400");
+    return c.text(buildRobotsTxt(origin));
+  });
+
+  app.get("/sitemap.xml", (c) => {
+    const origin = resolvePublicOrigin(c.req.url, config.basePublicUrl);
+    c.header("Content-Type", "application/xml; charset=utf-8");
+    c.header("Cache-Control", "public, max-age=86400");
+    return c.body(buildSitemapXml(origin));
   });
 
   app.get("/health", (c) => {
