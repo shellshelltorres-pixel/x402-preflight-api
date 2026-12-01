@@ -1,0 +1,11 @@
+# Public Base EVM address (ONLY public 0x... address, NEVER private keys or seed phrases)
+PAY_TO_ADDRESS=0x0000000000000000000000000000000000000000
+
+# CAIP-2 network ID ("eip155:8453" = Base Mainnet, "eip155:84532" = Base Sepolia testnet)
+X402_NETWORK=eip155:8453
+
+# x402 facilitator URL (do NOT use x402.org/facilitator for mainnet; it is testnet-only)
+FACILITATOR_URL=https://facilitator.payai.network
+
+# Optional canonical public URL of your deployed Cloudflare Worker (used in manifests/OpenAPI)
+BASE_PUBLIC_URL=https://x402-preflight-api.example.workers.dev

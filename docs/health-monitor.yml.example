@@ -1,0 +1,34 @@
+name: PreFlight402 Health Monitor
+
+on:
+  schedule:
+    - cron: "0 */6 * * *"
+  workflow_dispatch:
+
+jobs:
+  health-check:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check configured Worker URL
+        env:
+          WORKER_URL: ${{ vars.WORKER_URL }}
+        run: |
+          if [ -z "$WORKER_URL" ]; then
+            echo "vars.WORKER_URL is not configured yet. Skipping live health check."
+            exit 0
+          fi
+
+          BASE="${WORKER_URL%/}"
+          echo "Checking ${BASE}/health"
+          curl -fsSL "${BASE}/health" | grep -q '"ok":true'
+
+          echo "Checking ${BASE}/.well-known/x402.json"
+          curl -fsSL "${BASE}/.well-known/x402.json" | grep -q '"x402Version":2'
+
+          echo "Checking HTTP 402 gate on /v1/token-safety"
+          STATUS=$(curl -s -o /dev/null -w "%{http_code}" "${BASE}/v1/token-safety?chain=base&address=0x833589fcd6edb6e08f4c7c32d4f71b54bda02913")
+          if [ "$STATUS" != "402" ]; then
+            echo "Expected HTTP 402 on /v1/token-safety, got $STATUS"
+            exit 1
+          fi
+          echo "All live x402 Worker checks passed."

@@ -1,0 +1,21 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "x402-preflight-api",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-01-01",
+  "compatibility_flags": ["nodejs_compat"],
+  "vars": {
+    "X402_NETWORK": "eip155:8453",
+    "FACILITATOR_URL": "https://facilitator.payai.network",
+    "PAY_TO_ADDRESS": "0x1aF95E56627F67E8AeD0eDa2a593d2d503833809"
+  },
+  "env": {
+    "testnet": {
+      "vars": {
+        "X402_NETWORK": "eip155:84532",
+        "FACILITATOR_URL": "https://x402.org/facilitator",
+        "PAY_TO_ADDRESS": "0x1aF95E56627F67E8AeD0eDa2a593d2d503833809"
+      }
+    }
+  }
+}

@@ -1,0 +1,470 @@
+export type ToolSlug = "token-safety" | "dex-spread" | "wallet-profile" | "x402-audit";
+
+export interface EndpointCatalogEntry {
+  slug: ToolSlug;
+  method: "GET";
+  path: `/v1/${ToolSlug}`;
+  price: string;
+  priceUsd: number;
+  serviceName: string;
+  title: string;
+  description: string;
+  category: string;
+  tags: string[];
+  queryParams: Array<{
+    name: string;
+    required: boolean;
+    description: string;
+    example: string;
+  }>;
+  inputExample: Record<string, string>;
+  inputSchema: Record<string, unknown>;
+  outputExample: Record<string, unknown>;
+  outputSchema: Record<string, unknown>;
+}
+
+export const ENDPOINT_CATALOG: EndpointCatalogEntry[] = [
+  {
+    slug: "token-safety",
+    method: "GET",
+    path: "/v1/token-safety",
+    price: "$0.015",
+    priceUsd: 0.015,
+    serviceName: "PreFlight402 Token Safety",
+    title: "Pre-Trade EVM Token Safety & Honeypot Audit",
+    description:
+      "Aggregates GoPlus token_security, Honeypot.is v2 simulation, DexScreener liquidity, and live EVM RPC bytecode/proxy checks into a normalized 0-100 risk score and SAFE/CAUTION/DANGER verdict.",
+    category: "security",
+    tags: ["web3", "security", "honeypot", "token-audit", "base", "defi"],
+    queryParams: [
+      {
+        name: "chain",
+        required: false,
+        description: "EVM chain slug or ID (base, ethereum, arbitrum, polygon, bsc, optimism). Defaults to base.",
+        example: "base",
+      },
+      {
+        name: "address",
+        required: true,
+        description: "0x-prefixed EVM token contract address.",
+        example: "0x833589fcd6edb6e08f4c7c32d4f71b54bda02913",
+      },
+    ],
+    inputExample: {
+      chain: "base",
+      address: "0x833589fcd6edb6e08f4c7c32d4f71b54bda02913",
+    },
+    inputSchema: {
+      type: "object",
+      properties: {
+        chain: {
+          type: "string",
+          description: "Chain slug or ID (base, ethereum, arbitrum, polygon, bsc, optimism). Defaults to base.",
+        },
+        address: {
+          type: "string",
+          description: "0x-prefixed EVM token contract address.",
+          pattern: "^0x[a-fA-F0-9]{40}$",
+        },
+      },
+      required: ["address"],
+    },
+    outputExample: {
+      chain: "base",
+      chainId: 8453,
+      address: "0x833589fcd6edb6e08f4c7c32d4f71b54bda02913",
+      name: "USD Coin",
+      symbol: "USDC",
+      verdict: "SAFE",
+      riskScore: 10,
+      buyTaxPct: 0,
+      sellTaxPct: 0,
+      isHoneypot: false,
+      liquidityUsd: 42500000,
+      flags: ["UPGRADEABLE_PROXY"],
+      confidence: "HIGH",
+      recommendation: "Proceed with standard slippage and position sizing checks.",
+    },
+    outputSchema: {
+      type: "object",
+      properties: {
+        chain: { type: "string" },
+        chainId: { type: "number" },
+        address: { type: "string" },
+        verdict: { type: "string", enum: ["SAFE", "CAUTION", "DANGER"] },
+        riskScore: { type: "number" },
+        buyTaxPct: { type: ["number", "null"] },
+        sellTaxPct: { type: ["number", "null"] },
+        isHoneypot: { type: "boolean" },
+        liquidityUsd: { type: "number" },
+        flags: { type: "array", items: { type: "string" } },
+        confidence: { type: "string", enum: ["HIGH", "MEDIUM", "LOW"] },
+      },
+    },
+  },
+  {
+    slug: "dex-spread",
+    method: "GET",
+    path: "/v1/dex-spread",
+    price: "$0.010",
+    priceUsd: 0.01,
+    serviceName: "PreFlight402 DEX Spread",
+    title: "Cross-DEX Arbitrage Spread & Oracle Deviation",
+    description:
+      "Compares live DEX liquidity pools from DexScreener against DefiLlama oracle price to compute best buy/sell pools, gross spread %, bottleneck liquidity, and actionability.",
+    category: "market-data",
+    tags: ["defi", "arbitrage", "dex", "spread", "oracle", "base"],
+    queryParams: [
+      {
+        name: "chain",
+        required: false,
+        description: "EVM chain slug or ID (base, ethereum, arbitrum, polygon, bsc, optimism). Defaults to base.",
+        example: "base",
+      },
+      {
+        name: "address",
+        required: true,
+        description: "0x-prefixed EVM token contract address.",
+        example: "0x4200000000000000000000000000000000000006",
+      },
+    ],
+    inputExample: {
+      chain: "base",
+      address: "0x4200000000000000000000000000000000000006",
+    },
+    inputSchema: {
+      type: "object",
+      properties: {
+        chain: { type: "string", description: "EVM chain slug or ID. Defaults to base." },
+        address: {
+          type: "string",
+          description: "0x-prefixed EVM token contract address.",
+          pattern: "^0x[a-fA-F0-9]{40}$",
+        },
+      },
+      required: ["address"],
+    },
+    outputExample: {
+      chain: "base",
+      chainId: 8453,
+      address: "0x4200000000000000000000000000000000000006",
+      symbol: "WETH",
+      poolCount: 4,
+      grossSpreadPct: 0.42,
+      minBottleneckLiquidityUsd: 250000,
+      oraclePriceUsd: 3250.15,
+      oracleDeviationPct: 0.08,
+      isActionable: true,
+      reason: "Actionable spread of 0.42% with $250000 min pool liquidity.",
+    },
+    outputSchema: {
+      type: "object",
+      properties: {
+        chain: { type: "string" },
+        poolCount: { type: "number" },
+        grossSpreadPct: { type: "number" },
+        minBottleneckLiquidityUsd: { type: "number" },
+        oraclePriceUsd: { type: ["number", "null"] },
+        oracleDeviationPct: { type: ["number", "null"] },
+        isActionable: { type: "boolean" },
+        reason: { type: "string" },
+      },
+    },
+  },
+  {
+    slug: "wallet-profile",
+    method: "GET",
+    path: "/v1/wallet-profile",
+    price: "$0.010",
+    priceUsd: 0.01,
+    serviceName: "PreFlight402 Wallet Risk",
+    title: "Counterparty Wallet & Contract Risk Profile",
+    description:
+      "Checks GoPlus address_security sanctions/phishing/exploit labels alongside live EVM RPC bytecode, nonce, and native balance for safe agent counterparty screening.",
+    category: "security",
+    tags: ["aml", "kyc-free", "wallet-screening", "security", "base"],
+    queryParams: [
+      {
+        name: "chain",
+        required: false,
+        description: "EVM chain slug or ID (base, ethereum, arbitrum, polygon, bsc, optimism). Defaults to base.",
+        example: "base",
+      },
+      {
+        name: "address",
+        required: true,
+        description: "0x-prefixed wallet or contract address.",
+        example: "0x1111111111111111111111111111111111111111",
+      },
+    ],
+    inputExample: {
+      chain: "base",
+      address: "0x1111111111111111111111111111111111111111",
+    },
+    inputSchema: {
+      type: "object",
+      properties: {
+        chain: { type: "string", description: "EVM chain slug or ID. Defaults to base." },
+        address: {
+          type: "string",
+          description: "0x-prefixed EVM wallet or contract address.",
+          pattern: "^0x[a-fA-F0-9]{40}$",
+        },
+      },
+      required: ["address"],
+    },
+    outputExample: {
+      chain: "base",
+      chainId: 8453,
+      address: "0x1111111111111111111111111111111111111111",
+      verdict: "SAFE",
+      riskScore: 0,
+      isContract: false,
+      bytecodeSizeBytes: 0,
+      txCount: 42,
+      nativeBalanceWei: "150000000000000000",
+      maliciousFlags: [],
+      recommendation: "No malicious flags found; standard counterparty risk.",
+    },
+    outputSchema: {
+      type: "object",
+      properties: {
+        chain: { type: "string" },
+        verdict: { type: "string", enum: ["SAFE", "CAUTION", "DANGER"] },
+        riskScore: { type: "number" },
+        isContract: { type: "boolean" },
+        txCount: { type: ["number", "null"] },
+        maliciousFlags: { type: "array", items: { type: "string" } },
+      },
+    },
+  },
+  {
+    slug: "x402-audit",
+    method: "GET",
+    path: "/v1/x402-audit",
+    price: "$0.005",
+    priceUsd: 0.005,
+    serviceName: "PreFlight402 Endpoint Audit",
+    title: "Live x402 Endpoint Health & Compliance Audit",
+    description:
+      "SSRF-hardened probe verifying an external HTTPS endpoint returns a valid HTTP 402 x402 challenge, non-zero payTo address, network ID, /.well-known/x402.json manifest, and latency.",
+    category: "infrastructure",
+    tags: ["x402", "health-check", "compliance", "audit", "agents"],
+    queryParams: [
+      {
+        name: "url",
+        required: true,
+        description: "Public https:// URL of the target x402 endpoint to audit.",
+        example: "https://api.example.com/v1/data",
+      },
+    ],
+    inputExample: {
+      url: "https://api.example.com/v1/data",
+    },
+    inputSchema: {
+      type: "object",
+      properties: {
+        url: {
+          type: "string",
+          pattern: "^https://",
+          description: "Public https:// URL of the x402 endpoint to audit.",
+        },
+      },
+      required: ["url"],
+    },
+    outputExample: {
+      targetUrl: "https://api.example.com/v1/data",
+      httpStatus: 402,
+      trustScore: 100,
+      isPayable: true,
+      x402Version: 2,
+      acceptedNetworks: ["eip155:8453"],
+      payToAddresses: ["0x1234567890123456789012345678901234567890"],
+      hasWellKnownManifest: true,
+      latencyMs: 142,
+      issues: [],
+    },
+    outputSchema: {
+      type: "object",
+      properties: {
+        targetUrl: { type: "string" },
+        httpStatus: { type: "number" },
+        trustScore: { type: "number" },
+        isPayable: { type: "boolean" },
+        x402Version: { type: ["number", "null"] },
+        acceptedNetworks: { type: "array", items: { type: "string" } },
+        payToAddresses: { type: "array", items: { type: "string" } },
+        hasWellKnownManifest: { type: "boolean" },
+        latencyMs: { type: "number" },
+        issues: { type: "array", items: { type: "string" } },
+      },
+    },
+  },
+];
+
+export function findCatalogEntry(slug: string): EndpointCatalogEntry | undefined {
+  return ENDPOINT_CATALOG.find((entry) => entry.slug === slug);
+}
+
+export function buildWellKnownX402Manifest(params: {
+  origin: string;
+  network: string;
+  facilitatorUrl: string;
+  payTo: string;
+}) {
+  return {
+    x402Version: 2,
+    name: "PreFlight402",
+    description:
+      "Pre-trade token safety, cross-DEX spread, counterparty wallet screening, and x402 endpoint auditor paid per request in Base USDC.",
+    origin: params.origin,
+    network: params.network,
+    facilitator: params.facilitatorUrl,
+    payTo: params.payTo,
+    docs: {
+      openapi: `${params.origin}/openapi.json`,
+      llms: `${params.origin}/llms.txt`,
+    },
+    services: ENDPOINT_CATALOG.map((item) => ({
+      method: item.method,
+      path: item.path,
+      title: item.title,
+      description: item.description,
+      amount: item.priceUsd.toFixed(3),
+      price: item.price,
+      asset: "USDC",
+      network: params.network,
+      sampleUrl: `${params.origin}/v1/sample/${item.slug}`,
+      extensions: {
+        bazaar: {
+          discoverable: true,
+          category: item.category,
+          tags: item.tags,
+        },
+      },
+    })),
+  };
+}
+
+export function buildOpenApiSpec(params: {
+  origin: string;
+  network: string;
+  payTo: string;
+}) {
+  const paths: Record<string, unknown> = {
+    "/health": {
+      get: {
+        summary: "Health & Configuration Status",
+        responses: {
+          "200": { description: "Worker is online" },
+        },
+      },
+    },
+    "/.well-known/x402.json": {
+      get: {
+        summary: "x402 v2 Static Discovery Manifest",
+        responses: {
+          "200": { description: "Discovery manifest JSON" },
+        },
+      },
+    },
+  };
+
+  for (const item of ENDPOINT_CATALOG) {
+    paths[item.path] = {
+      get: {
+        summary: item.title,
+        description: `${item.description} Requires x402 micropayment of ${item.price} USDC on ${params.network} to ${params.payTo}.`,
+        "x-x402": {
+          price: item.price,
+          network: params.network,
+          asset: "USDC",
+          payTo: params.payTo,
+        },
+        parameters: item.queryParams.map((q) => ({
+          name: q.name,
+          in: "query",
+          required: q.required,
+          description: q.description,
+          schema: { type: "string" },
+          example: q.example,
+        })),
+        responses: {
+          "200": {
+            description: "Successful analysis payload",
+            content: {
+              "application/json": {
+                schema: item.outputSchema,
+                example: item.outputExample,
+              },
+            },
+          },
+          "400": { description: "Invalid query parameters" },
+          "402": { description: "x402 Payment Required challenge" },
+        },
+      },
+    };
+    paths[`/v1/sample/${item.slug}`] = {
+      get: {
+        summary: `Free sample output for ${item.slug}`,
+        responses: {
+          "200": {
+            description: "Deterministic sample JSON",
+            content: {
+              "application/json": {
+                example: item.outputExample,
+              },
+            },
+          },
+        },
+      },
+    };
+  }
+
+  return {
+    openapi: "3.1.0",
+    info: {
+      title: "PreFlight402 API",
+      version: "1.0.0",
+      description:
+        "Keyless, permissionless pre-trade token safety, cross-DEX spread, counterparty screening, and x402 endpoint auditor monetized via Base USDC micropayments.",
+    },
+    servers: [{ url: params.origin }],
+    paths,
+  };
+}
+
+export function buildLlmsTxt(params: {
+  origin: string;
+  network: string;
+  facilitatorUrl: string;
+  payTo: string;
+}): string {
+  const lines = [
+    "# PreFlight402 — Agentic Pre-Trade & x402 Audit API",
+    "",
+    `Base URL: ${params.origin}`,
+    `Network: ${params.network} (USDC)`,
+    `PayTo: ${params.payTo}`,
+    `Facilitator: ${params.facilitatorUrl}`,
+    `OpenAPI: ${params.origin}/openapi.json`,
+    `Discovery: ${params.origin}/.well-known/x402.json`,
+    "",
+    "## Paid Endpoints (x402 HTTP 402 Micropayments)",
+    ...ENDPOINT_CATALOG.map(
+      (item) =>
+        `- ${item.method} ${item.path} (${item.price} USDC): ${item.description} | Free sample: ${params.origin}/v1/sample/${item.slug}`
+    ),
+    "",
+    "## Quickstart for Autonomous Agents (@x402/fetch)",
+    "```ts",
+    "import { wrapFetchWithPayment } from '@x402/fetch';",
+    `const res = await fetchWithPay('${params.origin}/v1/token-safety?chain=base&address=0x833589fcd6edb6e08f4c7c32d4f71b54bda02913');`,
+    "const report = await res.json();",
+    "```",
+    "",
+    "## Inspect HTTP 402 Challenge via curl",
+    `curl -i "${params.origin}/v1/token-safety?chain=base&address=0x833589fcd6edb6e08f4c7c32d4f71b54bda02913"`,
+  ];
+  return lines.join("\n");
+}
