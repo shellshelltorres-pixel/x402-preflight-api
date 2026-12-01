@@ -270,6 +270,7 @@ export function createApp(config: AppConfig, deps: AppDeps = {}) {
       })),
       discovery: {
         wellKnown: `${origin}/.well-known/x402.json`,
+        wellKnownX402: `${origin}/.well-known/x402`,
         openapi: `${origin}/openapi.json`,
         llmsTxt: `${origin}/llms.txt`,
         health: `${origin}/health`,
@@ -290,17 +291,18 @@ export function createApp(config: AppConfig, deps: AppDeps = {}) {
     });
   });
 
-  app.get("/.well-known/x402.json", (c) => {
-    const origin = resolvePublicOrigin(c.req.url, config.basePublicUrl);
-    return c.json(
-      buildWellKnownX402Manifest({
-        origin,
-        network: config.network,
-        facilitatorUrl: config.facilitatorUrl,
-        payTo: config.payToAddress,
-      })
-    );
-  });
+  const renderWellKnownManifest = (requestUrl: string) => {
+    const origin = resolvePublicOrigin(requestUrl, config.basePublicUrl);
+    return buildWellKnownX402Manifest({
+      origin,
+      network: config.network,
+      facilitatorUrl: config.facilitatorUrl,
+      payTo: config.payToAddress,
+    });
+  };
+
+  app.get("/.well-known/x402", (c) => c.json(renderWellKnownManifest(c.req.url)));
+  app.get("/.well-known/x402.json", (c) => c.json(renderWellKnownManifest(c.req.url)));
 
   app.get("/openapi.json", (c) => {
     const origin = resolvePublicOrigin(c.req.url, config.basePublicUrl);

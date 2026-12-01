@@ -29,6 +29,7 @@ async function main() {
   const freeJsonPaths = [
     "/",
     "/health",
+    "/.well-known/x402",
     "/.well-known/x402.json",
     "/openapi.json",
     "/v1/sample/token-safety",

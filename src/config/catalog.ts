@@ -306,12 +306,22 @@ export function findCatalogEntry(slug: string): EndpointCatalogEntry | undefined
   return ENDPOINT_CATALOG.find((entry) => entry.slug === slug);
 }
 
+const USDC_ASSET_BY_CAIP2: Record<string, string> = {
+  "eip155:8453": "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913",
+  "eip155:84532": "0x036CbD53842c5426634e7929541eC2318f3dCF7e",
+};
+
+function resolveUsdcAssetAddress(network: string): string {
+  return USDC_ASSET_BY_CAIP2[network] ?? USDC_ASSET_BY_CAIP2["eip155:8453"];
+}
+
 export function buildWellKnownX402Manifest(params: {
   origin: string;
   network: string;
   facilitatorUrl: string;
   payTo: string;
 }) {
+  const usdcAsset = resolveUsdcAssetAddress(params.network);
   return {
     x402Version: 2,
     name: "PreFlight402",
@@ -325,6 +335,30 @@ export function buildWellKnownX402Manifest(params: {
       openapi: `${params.origin}/openapi.json`,
       llms: `${params.origin}/llms.txt`,
     },
+    resources: ENDPOINT_CATALOG.map((item) => ({
+      method: item.method,
+      path: item.path,
+      url: `${params.origin}${item.path}`,
+      description: item.description,
+      accepts: [
+        {
+          scheme: "exact",
+          network: params.network,
+          asset: usdcAsset,
+          amount: String(Math.round(item.priceUsd * 1_000_000)),
+          payTo: params.payTo,
+          extra: {
+            name: "USD Coin",
+            version: "2",
+          },
+        },
+      ],
+      extensions: {
+        bazaar: {
+          discoverable: true,
+        },
+      },
+    })),
     services: ENDPOINT_CATALOG.map((item) => ({
       method: item.method,
       path: item.path,

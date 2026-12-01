@@ -58,16 +58,34 @@ describe("PreFlight402 Hono App & x402 Integration", () => {
     expect(healthJson.ok).toBe(true);
     expect(healthJson.walletConfigured).toBe(true);
 
-    const manifestRes = await app.request("https://preflight.example.com/.well-known/x402.json");
-    expect(manifestRes.status).toBe(200);
-    const manifestJson = (await manifestRes.json()) as {
-      x402Version: number;
-      payTo: string;
-      services: Array<{ path: string }>;
-    };
-    expect(manifestJson.x402Version).toBe(2);
-    expect(manifestJson.payTo).toBe(TEST_COLD_WALLET);
-    expect(manifestJson.services).toHaveLength(4);
+    for (const manifestPath of ["/.well-known/x402", "/.well-known/x402.json"]) {
+      const manifestRes = await app.request(`https://preflight.example.com${manifestPath}`);
+      expect(manifestRes.status).toBe(200);
+      const manifestJson = (await manifestRes.json()) as {
+        x402Version: number;
+        payTo: string;
+        services: Array<{ path: string }>;
+        resources: Array<{
+          path: string;
+          url: string;
+          accepts: Array<{ amount: string; asset: string; network: string; payTo: string }>;
+        }>;
+      };
+      expect(manifestJson.x402Version).toBe(2);
+      expect(manifestJson.payTo).toBe(TEST_COLD_WALLET);
+      expect(manifestJson.services).toHaveLength(4);
+      expect(manifestJson.resources).toHaveLength(4);
+      expect(manifestJson.resources.map((r) => r.accepts[0].amount)).toEqual([
+        "15000",
+        "10000",
+        "10000",
+        "5000",
+      ]);
+      expect(manifestJson.resources[0].accepts[0].asset).toBe(
+        "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913"
+      );
+      expect(manifestJson.resources[0].accepts[0].payTo).toBe(TEST_COLD_WALLET);
+    }
 
     const openApiRes = await app.request("https://preflight.example.com/openapi.json");
     expect(openApiRes.status).toBe(200);
