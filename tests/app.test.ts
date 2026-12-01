@@ -109,7 +109,10 @@ describe("PreFlight402 Hono App & x402 Integration", () => {
         {
           get?: {
             security?: unknown[];
-            "x-payment-info"?: { protocols?: string[]; price?: { mode?: string } };
+            "x-payment-info"?: {
+              protocols?: Array<Record<string, unknown>>;
+              price?: { mode?: string };
+            };
           };
         }
       >;
@@ -120,7 +123,7 @@ describe("PreFlight402 Hono App & x402 Integration", () => {
     expect(openApiJson.paths["/health"]?.get?.security).toEqual([]);
     expect(openApiJson.paths["/v1/sample/token-safety"]?.get?.security).toEqual([]);
     expect(openApiJson.paths["/v1/token-safety"]?.get?.["x-payment-info"]?.protocols).toEqual([
-      "x402",
+      { x402: {} },
     ]);
     expect(openApiJson.paths["/v1/token-safety"]?.get?.["x-payment-info"]?.price?.mode).toBe(
       "fixed"

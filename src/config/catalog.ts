@@ -434,13 +434,12 @@ export function buildOpenApiSpec(params: {
         summary: item.title,
         description: `${item.description} Requires x402 micropayment of ${item.price} USDC on ${params.network} to ${params.payTo}.`,
         "x-payment-info": {
-          protocols: ["x402"],
-          pricingMode: "fixed",
           price: {
             mode: "fixed",
             currency: "USD",
             amount: item.priceUsd.toFixed(3),
           },
+          protocols: [{ x402: {} }],
         },
         parameters: item.queryParams.map((q) => ({
           name: q.name,
