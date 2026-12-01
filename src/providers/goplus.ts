@@ -51,28 +51,7 @@ function parseNonNegativeInt(value: unknown): number | null {
   return Number.isFinite(num) && num >= 0 ? Math.trunc(num) : null;
 }
 
-export async function fetchGoPlusTokenSecurity(
-  chainId: number,
-  address: string,
-  fetchImpl: FetchLike = fetch
-): Promise<GoPlusTokenSecurity> {
-  const normalized = address.toLowerCase();
-  const url = `https://api.gopluslabs.io/api/v1/token_security/${chainId}?contract_addresses=${normalized}`;
-  const json = await fetchJsonWithTimeout<{
-    code?: number;
-    message?: string;
-    result?: Record<string, Record<string, unknown>>;
-  }>(url, {}, 4500, fetchImpl);
-
-  if (json.code !== 1 || !json.result) {
-    throw new UpstreamHttpError(`GoPlus token_security error: ${json.message ?? "no result"}`, undefined, url);
-  }
-
-  const entry = json.result[normalized] ?? json.result[address] ?? Object.values(json.result)[0];
-  if (!entry) {
-    throw new UpstreamHttpError("GoPlus token_security returned empty token entry", 404, url);
-  }
-
+function normalizeGoPlusTokenEntry(entry: Record<string, unknown>): GoPlusTokenSecurity {
   return {
     tokenName: typeof entry.token_name === "string" && entry.token_name ? entry.token_name : null,
     tokenSymbol: typeof entry.token_symbol === "string" && entry.token_symbol ? entry.token_symbol : null,
@@ -97,6 +76,61 @@ export async function fetchGoPlusTokenSecurity(
     lpHolderCount: parseNonNegativeInt(entry.lp_holder_count),
     ownerAddress: typeof entry.owner_address === "string" && entry.owner_address ? entry.owner_address : null,
   };
+}
+
+export async function fetchGoPlusTokenSecurity(
+  chainId: number,
+  address: string,
+  fetchImpl: FetchLike = fetch
+): Promise<GoPlusTokenSecurity> {
+  const normalized = address.toLowerCase();
+  const url = `https://api.gopluslabs.io/api/v1/token_security/${chainId}?contract_addresses=${normalized}`;
+  const json = await fetchJsonWithTimeout<{
+    code?: number;
+    message?: string;
+    result?: Record<string, Record<string, unknown>>;
+  }>(url, {}, 4500, fetchImpl);
+
+  if (json.code !== 1 || !json.result) {
+    throw new UpstreamHttpError(`GoPlus token_security error: ${json.message ?? "no result"}`, undefined, url);
+  }
+
+  const entry = json.result[normalized] ?? json.result[address] ?? Object.values(json.result)[0];
+  if (!entry) {
+    throw new UpstreamHttpError("GoPlus token_security returned empty token entry", 404, url);
+  }
+
+  return normalizeGoPlusTokenEntry(entry);
+}
+
+export async function fetchGoPlusTokenSecurityBatch(
+  chainId: number,
+  addresses: string[],
+  fetchImpl: FetchLike = fetch
+): Promise<Record<string, GoPlusTokenSecurity>> {
+  const normalized = Array.from(new Set(addresses.map((a) => a.trim().toLowerCase()).filter(Boolean)));
+  if (normalized.length === 0) {
+    return {};
+  }
+
+  const url = `https://api.gopluslabs.io/api/v1/token_security/${chainId}?contract_addresses=${normalized.join(",")}`;
+  const json = await fetchJsonWithTimeout<{
+    code?: number;
+    message?: string;
+    result?: Record<string, Record<string, unknown>>;
+  }>(url, {}, 4500, fetchImpl);
+
+  if (json.code !== 1 || !json.result) {
+    throw new UpstreamHttpError(`GoPlus token_security batch error: ${json.message ?? "no result"}`, undefined, url);
+  }
+
+  const mapped: Record<string, GoPlusTokenSecurity> = {};
+  for (const [key, entry] of Object.entries(json.result)) {
+    if (entry && typeof entry === "object") {
+      mapped[key.toLowerCase()] = normalizeGoPlusTokenEntry(entry);
+    }
+  }
+  return mapped;
 }
 
 const ADDRESS_SECURITY_FLAG_KEYS = [

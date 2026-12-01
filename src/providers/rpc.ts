@@ -17,6 +17,12 @@ export interface WalletRpcProfile {
   nativeBalanceWei: string;
 }
 
+export interface ChainGasSnapshot {
+  gasPriceWei: string;
+  gasPriceGwei: number;
+  blockNumber: number;
+}
+
 async function rpcCall(
   rpcUrl: string,
   method: string,
@@ -105,5 +111,24 @@ export async function fetchWalletRpcProfile(
     bytecodeSizeBytes: size,
     txCount: Number.isFinite(txCount) ? txCount : 0,
     nativeBalanceWei: balanceWei,
+  };
+}
+
+export async function fetchChainGasSnapshot(
+  rpcUrl: string,
+  fetchImpl: FetchLike = fetch
+): Promise<ChainGasSnapshot> {
+  const [gasPriceHex, blockHex] = await Promise.all([
+    rpcCall(rpcUrl, "eth_gasPrice", [], fetchImpl),
+    rpcCall(rpcUrl, "eth_blockNumber", [], fetchImpl),
+  ]);
+
+  const gasPriceWeiBig = BigInt(gasPriceHex);
+  const blockNumber = Number.parseInt(blockHex, 16);
+
+  return {
+    gasPriceWei: gasPriceWeiBig.toString(10),
+    gasPriceGwei: Number((Number(gasPriceWeiBig) / 1e9).toFixed(6)),
+    blockNumber: Number.isFinite(blockNumber) ? blockNumber : 0,
   };
 }

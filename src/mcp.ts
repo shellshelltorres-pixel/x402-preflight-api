@@ -20,7 +20,9 @@ import {
 import {
   SUPPORTED_CHAIN_SLUGS,
   isValidEvmAddress,
+  parseBatchEvmAddresses,
   resolveChain,
+  type ChainConfig,
 } from "./config/chains.js";
 import {
   SsrfValidationError,
@@ -29,7 +31,10 @@ import {
   type FetchLike,
 } from "./lib/http.js";
 import { analyzeDexSpread } from "./services/dexSpread.js";
+import { analyzeGasOracle } from "./services/gasOracle.js";
+import { analyzeTokenBatch } from "./services/tokenBatch.js";
 import { analyzeTokenSafety } from "./services/tokenSafety.js";
+import { analyzeTradePreflight } from "./services/tradePreflight.js";
 import { analyzeWalletProfile } from "./services/walletProfile.js";
 import { analyzeX402Endpoint } from "./services/x402Audit.js";
 
@@ -56,6 +61,9 @@ const PAID_TOOL_SLUGS: Record<string, ToolSlug> = {
   dex_spread: "dex-spread",
   wallet_profile: "wallet-profile",
   x402_audit: "x402-audit",
+  trade_preflight: "trade-preflight",
+  token_batch: "token-batch",
+  gas_oracle: "gas-oracle",
 };
 
 export const MCP_TOOL_DEFINITIONS: McpToolDefinition[] = [
@@ -86,7 +94,15 @@ export const MCP_TOOL_DEFINITIONS: McpToolDefinition[] = [
       properties: {
         tool: {
           type: "string",
-          enum: ["token-safety", "dex-spread", "wallet-profile", "x402-audit"],
+          enum: [
+            "token-safety",
+            "dex-spread",
+            "wallet-profile",
+            "x402-audit",
+            "trade-preflight",
+            "token-batch",
+            "gas-oracle",
+          ],
           description: "Slug of the PreFlight402 tool to preview.",
         },
       },
@@ -211,6 +227,104 @@ export const MCP_TOOL_DEFINITIONS: McpToolDefinition[] = [
       openWorldHint: true,
     },
   },
+  {
+    name: "trade_preflight",
+    title: "All-in-One Trade Execution Preflight & Slippage Gate ($0.025 USDC)",
+    description:
+      "Paid via x402 ($0.025 USDC on Base): combines token safety, honeypot simulation, constant-product price impact, swap gas USD fee, oracle deviation, and GO/CAUTION/BLOCK verdict.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        address: {
+          type: "string",
+          description: "0x-prefixed EVM token contract address.",
+        },
+        chain: {
+          type: "string",
+          enum: CHAIN_ENUM,
+          default: "base",
+          description: "EVM chain slug (defaults to base).",
+        },
+        amountUsd: {
+          type: "number",
+          default: 1000,
+          minimum: 1,
+          maximum: 10000000,
+          description: "Intended trade size in USD (defaults to 1000).",
+        },
+        maxSlippagePct: {
+          type: "number",
+          default: 2.0,
+          description: "Maximum allowed price impact percentage (greater than 0 and less than 50, defaults to 2.0).",
+        },
+      },
+      required: ["address"],
+      additionalProperties: false,
+    },
+    annotations: {
+      readOnlyHint: true,
+      destructiveHint: false,
+      idempotentHint: true,
+      openWorldHint: true,
+    },
+  },
+  {
+    name: "token_batch",
+    title: "Batch EVM Token Safety & Liquidity Screener (2-5 Tokens) ($0.025 USDC)",
+    description:
+      "Paid via x402 ($0.025 USDC on Base): screens 2 to 5 EVM tokens in parallel using GoPlus, DexScreener batch pools, and DefiLlama pricing ranked by risk score.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        addresses: {
+          type: "array",
+          items: { type: "string" },
+          minItems: 2,
+          maxItems: 5,
+          description:
+            "2 to 5 0x-prefixed EVM token contract addresses (also accepts comma-separated string).",
+        },
+        chain: {
+          type: "string",
+          enum: CHAIN_ENUM,
+          default: "base",
+          description: "EVM chain slug (defaults to base).",
+        },
+      },
+      required: ["addresses"],
+      additionalProperties: false,
+    },
+    annotations: {
+      readOnlyHint: true,
+      destructiveHint: false,
+      idempotentHint: true,
+      openWorldHint: true,
+    },
+  },
+  {
+    name: "gas_oracle",
+    title: "Live Multi-Chain EVM Gas Price & Swap Fee USD Oracle ($0.005 USDC)",
+    description:
+      "Paid via x402 ($0.005 USDC on Base): fetches live RPC gas prices across Base, Ethereum, Arbitrum, Polygon, BSC, and Optimism with USD swap fee estimates.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        chain: {
+          type: "string",
+          enum: ["all", ...CHAIN_ENUM],
+          default: "all",
+          description: "Target chain slug or 'all' for all 6 EVM chains (defaults to all).",
+        },
+      },
+      additionalProperties: false,
+    },
+    annotations: {
+      readOnlyHint: true,
+      destructiveHint: false,
+      idempotentHint: true,
+      openWorldHint: true,
+    },
+  },
 ];
 
 interface JsonRpcRequest {
@@ -277,6 +391,33 @@ function negotiateProtocolVersion(params: unknown): string {
   return DEFAULT_MCP_VERSION;
 }
 
+function parseOptionalChainArg(
+  rawChain: unknown
+): { ok: true; chain: ChainConfig } | { ok: false; error: McpToolResult } {
+  if (rawChain !== undefined && typeof rawChain !== "string") {
+    return {
+      ok: false,
+      error: toolJsonError({
+        error: "INVALID_ARGUMENTS",
+        message: `Unsupported chain. Supported: ${SUPPORTED_CHAIN_SLUGS.join(", ")}.`,
+      }),
+    };
+  }
+
+  const chain = resolveChain(typeof rawChain === "string" ? rawChain : undefined);
+  if (!chain) {
+    return {
+      ok: false,
+      error: toolJsonError({
+        error: "INVALID_ARGUMENTS",
+        message: `Unsupported chain '${String(rawChain)}'. Supported: ${SUPPORTED_CHAIN_SLUGS.join(", ")}.`,
+      }),
+    };
+  }
+
+  return { ok: true, chain };
+}
+
 function preparePaidToolRunner(
   slug: ToolSlug,
   args: Record<string, unknown>,
@@ -307,6 +448,69 @@ function preparePaidToolRunner(
     }
   }
 
+  if (slug === "gas-oracle") {
+    if (args.chain !== undefined && typeof args.chain !== "string") {
+      return {
+        ok: false,
+        error: toolJsonError({
+          error: "INVALID_ARGUMENTS",
+          message: `Unsupported chain. Use 'all' or one of: ${SUPPORTED_CHAIN_SLUGS.join(", ")}.`,
+        }),
+      };
+    }
+    if (
+      args.chain === undefined ||
+      args.chain.trim() === "" ||
+      args.chain.trim().toLowerCase() === "all"
+    ) {
+      return { ok: true, run: () => analyzeGasOracle("all", fetchImpl) };
+    }
+    const resolved = resolveChain(args.chain);
+    if (!resolved) {
+      return {
+        ok: false,
+        error: toolJsonError({
+          error: "INVALID_ARGUMENTS",
+          message: `Unsupported chain '${args.chain}'. Use 'all' or one of: ${SUPPORTED_CHAIN_SLUGS.join(", ")}.`,
+        }),
+      };
+    }
+    return { ok: true, run: () => analyzeGasOracle(resolved, fetchImpl) };
+  }
+
+  const resolvedChain = parseOptionalChainArg(args.chain);
+  if (!resolvedChain.ok) {
+    return resolvedChain;
+  }
+  const chain = resolvedChain.chain;
+
+  if (slug === "token-batch") {
+    const validAddressesArg =
+      typeof args.addresses === "string" ||
+      (Array.isArray(args.addresses) && args.addresses.every((item) => typeof item === "string"));
+    if (!validAddressesArg) {
+      return {
+        ok: false,
+        error: toolJsonError({
+          error: "INVALID_ARGUMENTS",
+          message:
+            "Argument 'addresses' must be an array or comma-separated string of 2 to 5 0x EVM addresses.",
+        }),
+      };
+    }
+    const parsedBatch = parseBatchEvmAddresses(args.addresses as string | string[]);
+    if (!parsedBatch.ok) {
+      return {
+        ok: false,
+        error: toolJsonError({
+          error: "INVALID_ARGUMENTS",
+          message: parsedBatch.message,
+        }),
+      };
+    }
+    return { ok: true, run: () => analyzeTokenBatch(chain, parsedBatch.addresses, fetchImpl) };
+  }
+
   if (typeof args.address !== "string" || !isValidEvmAddress(args.address)) {
     return {
       ok: false,
@@ -317,28 +521,45 @@ function preparePaidToolRunner(
     };
   }
 
-  if (args.chain !== undefined && typeof args.chain !== "string") {
-    return {
-      ok: false,
-      error: toolJsonError({
-        error: "INVALID_ARGUMENTS",
-        message: `Unsupported chain. Supported: ${SUPPORTED_CHAIN_SLUGS.join(", ")}.`,
-      }),
-    };
-  }
-
-  const chain = resolveChain(typeof args.chain === "string" ? args.chain : undefined);
-  if (!chain) {
-    return {
-      ok: false,
-      error: toolJsonError({
-        error: "INVALID_ARGUMENTS",
-        message: `Unsupported chain '${String(args.chain)}'. Supported: ${SUPPORTED_CHAIN_SLUGS.join(", ")}.`,
-      }),
-    };
-  }
-
   const address = args.address;
+  if (slug === "trade-preflight") {
+    const amountUsd = args.amountUsd === undefined ? 1000 : args.amountUsd;
+    if (
+      typeof amountUsd !== "number" ||
+      !Number.isFinite(amountUsd) ||
+      amountUsd < 1 ||
+      amountUsd > 10_000_000
+    ) {
+      return {
+        ok: false,
+        error: toolJsonError({
+          error: "INVALID_ARGUMENTS",
+          message: "Argument 'amountUsd' must be a finite number between 1 and 10000000.",
+        }),
+      };
+    }
+    const maxSlippagePct = args.maxSlippagePct === undefined ? 2.0 : args.maxSlippagePct;
+    if (
+      typeof maxSlippagePct !== "number" ||
+      !Number.isFinite(maxSlippagePct) ||
+      maxSlippagePct <= 0 ||
+      maxSlippagePct >= 50
+    ) {
+      return {
+        ok: false,
+        error: toolJsonError({
+          error: "INVALID_ARGUMENTS",
+          message:
+            "Argument 'maxSlippagePct' must be a finite number greater than 0 and less than 50.",
+        }),
+      };
+    }
+    return {
+      ok: true,
+      run: () => analyzeTradePreflight(chain, address, amountUsd, maxSlippagePct, fetchImpl),
+    };
+  }
+
   if (slug === "token-safety") {
     return { ok: true, run: () => analyzeTokenSafety(chain, address, fetchImpl) };
   }
@@ -544,7 +765,7 @@ export function createMcpHandler(params: {
           version: "1.0.0",
         },
         instructions:
-          "PreFlight402 provides Web3 token safety, cross-DEX spread, wallet screening, and x402 endpoint audit tools. Call preflight_catalog or preflight_sample for free. Paid tools (token_safety $0.015, dex_spread $0.010, wallet_profile $0.010, x402_audit $0.005) accept Base Mainnet USDC payments via _meta['x402/payment'] or direct HTTP GET with PAYMENT-SIGNATURE.",
+          "PreFlight402 provides Web3 trade execution preflight, batch token screening, multi-chain gas oracle, DEX spread, wallet screening, and x402 endpoint audit tools. Call preflight_catalog or preflight_sample for free. Paid tools (trade_preflight $0.025, token_batch $0.025, token_safety $0.015, dex_spread $0.010, wallet_profile $0.010, gas_oracle $0.005, x402_audit $0.005) accept Base Mainnet USDC payments via _meta['x402/payment'] or direct HTTP GET with PAYMENT-SIGNATURE.",
       });
     }
 

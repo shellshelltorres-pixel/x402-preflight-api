@@ -2,7 +2,7 @@
 
 Autonomous pre-trade Web3 risk, cross-DEX spread, counterparty screening, and x402 endpoint health API powered by **Cloudflare Workers** and the **x402 HTTP 402 Payment Protocol** on **Base Mainnet (`eip155:8453`, USDC)**.
 
-- **Live production URL:** `https://x402-preflight-api.shellshelltorres.workers.dev` (listed on **x402scan** — 11 resources)
+- **Live production URL:** `https://x402-preflight-api.shellshelltorres.workers.dev` (listed on **x402scan** — 17 OpenAPI routes / 7 paid x402 endpoints)
 - **Infrastructure cost:** `$0/month` (Cloudflare Workers Free Tier + zero-API-key upstream providers)
 - **Payment model:** Permissionless pay-per-request USDC settled directly to `PAY_TO_ADDRESS`
 - **Supported EVM chains:** `base` (8453), `ethereum` (1), `arbitrum` (42161), `polygon` (137), `bsc` (56), `optimism` (10)
@@ -13,18 +13,21 @@ Autonomous pre-trade Web3 risk, cross-DEX spread, counterparty screening, and x4
 
 | Method & Path | Price | Parameters | Description |
 |---|---|---|---|
+| `GET /v1/trade-preflight` | **$0.025** | `address` *(required)*, `chain` *(default: `base`)*, `amountUsd` *(default: `1000`)*, `maxSlippagePct` *(default: `2.0`)* | Single-call execution gate combining token safety, honeypot check, price impact estimate, gas USD fee, oracle deviation, and `GO` / `CAUTION` / `BLOCK` verdict. |
+| `GET /v1/token-batch` | **$0.025** | `addresses` *(required, 2–5 CSV 0x addresses)*, `chain` *(default: `base`)* | Screens 2–5 EVM tokens in parallel using GoPlus, DexScreener batch pools, and DefiLlama prices ranked by risk score and liquidity. |
 | `GET /v1/token-safety` | **$0.015** | `address` *(required)*, `chain` *(default: `base`)* | Aggregates GoPlus `token_security`, Honeypot.is v2, DexScreener liquidity, and EVM RPC bytecode/EIP-1967 checks into a `SAFE` / `CAUTION` / `DANGER` verdict (`riskScore` 0–100). |
 | `GET /v1/dex-spread` | **$0.010** | `address` *(required)*, `chain` *(default: `base`)* | Compares cross-DEX liquidity pools against DefiLlama oracle pricing to return best buy/sell pools, gross spread %, bottleneck liquidity, and `isActionable`. |
 | `GET /v1/wallet-profile` | **$0.010** | `address` *(required)*, `chain` *(default: `base`)* | Combines GoPlus `address_security` threat labels with live RPC bytecode size, nonce, and native balance. |
+| `GET /v1/gas-oracle` | **$0.005** | `chain` *(default: `all`)* | Live RPC gas prices across all 6 EVM chains with USD fee estimates for ERC-20 transfer, DEX swap, and complex arbitrage + `cheapestChain`. |
 | `GET /v1/x402-audit` | **$0.005** | `url` *(required `https://...`)* | SSRF-hardened live audit checking HTTP `402` challenge validity, `payTo` address, network ID, `/.well-known/x402.json` manifest, and latency. |
 
 ## Remote MCP Server (Streamable HTTP)
 
-AI agents and MCP clients can connect directly without local installation or API keys:
+AI agents and MCP clients can connect directly without local installation or API keys (**9 tools**: `2` free + `7` paid):
 
 - **Streamable HTTP endpoint:** `https://x402-preflight-api.shellshelltorres.workers.dev/mcp`
 - **Free tools:** `preflight_catalog`, `preflight_sample`
-- **Paid tools (`x402` v2 over MCP via `_meta["x402/payment"]` on Base USDC):** `token_safety` ($0.015), `dex_spread` ($0.010), `wallet_profile` ($0.010), `x402_audit` ($0.005)
+- **Paid tools (`x402` v2 over MCP via `_meta["x402/payment"]` on Base USDC):** `trade_preflight` ($0.025), `token_batch` ($0.025), `token_safety` ($0.015), `dex_spread` ($0.010), `wallet_profile` ($0.010), `gas_oracle` ($0.005), `x402_audit` ($0.005)
 
 ```json
 {
@@ -48,7 +51,7 @@ AI agents and MCP clients can connect directly without local installation or API
 - `POST /mcp` — Stateless Streamable HTTP MCP endpoint (JSON-RPC 2.0 + x402 v2 over MCP)
 - `GET /openapi.json` — OpenAPI 3.1.0 specification
 - `GET /llms.txt` — Agent-readable documentation & pricing summary
-- `GET /v1/sample/token-safety` | `dex-spread` | `wallet-profile` | `x402-audit` — Free sample responses
+- `GET /v1/sample/{tool}` — Free sample responses (`token-safety`, `dex-spread`, `wallet-profile`, `x402-audit`, `trade-preflight`, `token-batch`, `gas-oracle`)
 
 ### Quickstart for AI Agents (`@x402/fetch`)
 

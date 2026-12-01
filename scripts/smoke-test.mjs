@@ -40,6 +40,9 @@ async function main() {
     "/v1/sample/dex-spread",
     "/v1/sample/wallet-profile",
     "/v1/sample/x402-audit",
+    "/v1/sample/trade-preflight",
+    "/v1/sample/token-batch",
+    "/v1/sample/gas-oracle",
   ];
 
   for (const path of freeJsonPaths) {
@@ -60,6 +63,9 @@ async function main() {
     "/v1/dex-spread?chain=base&address=0x4200000000000000000000000000000000000006",
     "/v1/wallet-profile?chain=base&address=0x1111111111111111111111111111111111111111",
     "/v1/x402-audit?url=https://api.example.com/v1/data",
+    "/v1/trade-preflight?chain=base&address=0x833589fcd6edb6e08f4c7c32d4f71b54bda02913",
+    "/v1/token-batch?chain=base&addresses=0x833589fcd6edb6e08f4c7c32d4f71b54bda02913,0x4200000000000000000000000000000000000006",
+    "/v1/gas-oracle?chain=all",
   ];
 
   for (const path of paidPaths) {
@@ -85,6 +91,12 @@ async function main() {
     throw new Error(`Expected 400 SSRF rejection on /v1/x402-audit?url=http://127.0.0.1/secret, got ${ssrfRes.status}`);
   }
   console.log("  [PASS] GET /v1/x402-audit SSRF probe -> 400 rejected");
+
+  const badBatchRes = await fetch(`${baseUrl}/v1/token-batch?addresses=bad`);
+  if (badBatchRes.status !== 400) {
+    throw new Error(`Expected 400 pre-billing rejection on /v1/token-batch?addresses=bad, got ${badBatchRes.status}`);
+  }
+  console.log("  [PASS] GET /v1/token-batch invalid addresses -> 400 rejected");
 
   async function postMcp(rpcBody) {
     const res = await fetch(`${baseUrl}/mcp`, {
@@ -113,10 +125,10 @@ async function main() {
   console.log("  [PASS] POST /mcp initialize -> 200 JSON-RPC");
 
   const mcpList = await postMcp({ jsonrpc: "2.0", id: 2, method: "tools/list" });
-  if (!Array.isArray(mcpList.result?.tools) || mcpList.result.tools.length !== 6) {
-    throw new Error(`Expected 6 MCP tools, got ${mcpList.result?.tools?.length}`);
+  if (!Array.isArray(mcpList.result?.tools) || mcpList.result.tools.length !== 9) {
+    throw new Error(`Expected 9 MCP tools, got ${mcpList.result?.tools?.length}`);
   }
-  console.log("  [PASS] POST /mcp tools/list -> 6 tools");
+  console.log("  [PASS] POST /mcp tools/list -> 9 tools");
 
   const mcpCat = await postMcp({
     jsonrpc: "2.0",
@@ -146,9 +158,26 @@ async function main() {
   }
   console.log("  [PASS] POST /mcp tools/call token_safety -> x402 over-MCP challenge (eip155:8453)");
 
-  const mcpSsrf = await postMcp({
+  const mcpPreflightUnpaid = await postMcp({
     jsonrpc: "2.0",
     id: 5,
+    method: "tools/call",
+    params: {
+      name: "trade_preflight",
+      arguments: { chain: "base", address: "0x833589fcd6edb6e08f4c7c32d4f71b54bda02913" },
+    },
+  });
+  if (
+    mcpPreflightUnpaid.result?.isError !== true ||
+    mcpPreflightUnpaid.result?.structuredContent?.accepts?.[0]?.amount !== "25000"
+  ) {
+    throw new Error("MCP trade_preflight unpaid challenge missing expected 25000 USDC amount");
+  }
+  console.log("  [PASS] POST /mcp tools/call trade_preflight -> x402 over-MCP challenge ($0.025)");
+
+  const mcpSsrf = await postMcp({
+    jsonrpc: "2.0",
+    id: 6,
     method: "tools/call",
     params: { name: "x402_audit", arguments: { url: "http://127.0.0.1/secret" } },
   });

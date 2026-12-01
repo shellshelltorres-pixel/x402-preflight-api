@@ -129,6 +129,9 @@ describe("PreFlight402 Streamable HTTP MCP Server & Discovery Cards", () => {
         "dex_spread",
         "wallet_profile",
         "x402_audit",
+        "trade_preflight",
+        "token_batch",
+        "gas_oracle",
       ]);
     }
 
@@ -152,6 +155,9 @@ describe("PreFlight402 Streamable HTTP MCP Server & Discovery Cards", () => {
         "dex-spread",
         "wallet-profile",
         "x402-audit",
+        "trade-preflight",
+        "token-batch",
+        "gas-oracle",
       ]);
     }
   });
@@ -227,7 +233,7 @@ describe("PreFlight402 Streamable HTTP MCP Server & Discovery Cards", () => {
     const listJson = (await listRes.json()) as {
       result: { tools: Array<{ name: string; annotations: { readOnlyHint: boolean } }> };
     };
-    expect(listJson.result.tools).toHaveLength(6);
+    expect(listJson.result.tools).toHaveLength(9);
     expect(listJson.result.tools.map((t) => t.name)).toEqual([
       "preflight_catalog",
       "preflight_sample",
@@ -235,6 +241,9 @@ describe("PreFlight402 Streamable HTTP MCP Server & Discovery Cards", () => {
       "dex_spread",
       "wallet_profile",
       "x402_audit",
+      "trade_preflight",
+      "token_batch",
+      "gas_oracle",
     ]);
     for (const tool of listJson.result.tools) {
       expect(tool.annotations.readOnlyHint).toBe(true);
@@ -293,7 +302,7 @@ describe("PreFlight402 Streamable HTTP MCP Server & Discovery Cards", () => {
     };
     expect(catJson.result.isError).toBe(false);
     expect(catJson.result.structuredContent.payTo).toBe(TEST_COLD_WALLET);
-    expect(catJson.result.structuredContent.tools).toHaveLength(4);
+    expect(catJson.result.structuredContent.tools).toHaveLength(7);
 
     const sampleRes = await postMcp(app, {
       jsonrpc: "2.0",
@@ -329,6 +338,16 @@ describe("PreFlight402 Streamable HTTP MCP Server & Discovery Cards", () => {
       { name: "dex_spread", arguments: { address: TEST_TOKEN, chain: "base" }, expectedAmount: "10000" },
       { name: "wallet_profile", arguments: { address: TEST_COLD_WALLET, chain: "base" }, expectedAmount: "10000" },
       { name: "x402_audit", arguments: { url: "https://api.example.com/v1/data" }, expectedAmount: "5000" },
+      { name: "trade_preflight", arguments: { address: TEST_TOKEN, chain: "base", amountUsd: 1000 }, expectedAmount: "25000" },
+      {
+        name: "token_batch",
+        arguments: {
+          addresses: [TEST_TOKEN, "0x4200000000000000000000000000000000000006"],
+          chain: "base",
+        },
+        expectedAmount: "25000",
+      },
+      { name: "gas_oracle", arguments: { chain: "all" }, expectedAmount: "5000" },
     ];
 
     for (const tc of cases) {
@@ -375,6 +394,9 @@ describe("PreFlight402 Streamable HTTP MCP Server & Discovery Cards", () => {
       { name: "token_safety", arguments: { address: "not-an-address" } },
       { name: "dex_spread", arguments: { address: TEST_TOKEN, chain: "solana" } },
       { name: "x402_audit", arguments: { url: "http://127.0.0.1/secret" } },
+      { name: "trade_preflight", arguments: { address: TEST_TOKEN, amountUsd: -10 } },
+      { name: "token_batch", arguments: { addresses: [TEST_TOKEN] } },
+      { name: "gas_oracle", arguments: { chain: "solana" } },
     ];
 
     for (const params of badPayloads) {

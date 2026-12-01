@@ -479,3 +479,155 @@ export function computeX402Audit(input: {
     issues,
   };
 }
+
+export type TradePreflightVerdict = "GO" | "CAUTION" | "BLOCK";
+
+export interface GasCostEstimates {
+  erc20TransferUsd: number | null;
+  dexSwapUsd: number | null;
+  complexArbUsd: number | null;
+}
+
+/**
+ * Estimates USD gas fees across standard EVM transaction complexity tiers.
+ */
+export function computeGasCostEstimates(
+  gasPriceWei: string,
+  nativePriceUsd: number | null
+): GasCostEstimates {
+  if (nativePriceUsd === null || !Number.isFinite(nativePriceUsd) || nativePriceUsd < 0) {
+    return {
+      erc20TransferUsd: null,
+      dexSwapUsd: null,
+      complexArbUsd: null,
+    };
+  }
+
+  let gasPriceWeiNum = 0;
+  try {
+    gasPriceWeiNum = Number(BigInt(gasPriceWei));
+  } catch {
+    gasPriceWeiNum = 0;
+  }
+
+  const estimateForUnits = (units: number): number =>
+    Number((((gasPriceWeiNum * units) / 1e18) * nativePriceUsd).toFixed(6));
+
+  return {
+    erc20TransferUsd: estimateForUnits(65_000),
+    dexSwapUsd: estimateForUnits(180_000),
+    complexArbUsd: estimateForUnits(350_000),
+  };
+}
+
+export interface TradePreflightComputation {
+  verdict: TradePreflightVerdict;
+  estimatedPriceImpactPct: number | null;
+  dexFeeEstimatePct: number;
+  estimatedRoundTripCostPct: number | null;
+  swapGasUsd: number | null;
+  gasCostPctOfTrade: number | null;
+  maxSafeTradeUsd: number;
+  recommendedDex: string | null;
+  recommendedPairAddress: string | null;
+  blockReasons: string[];
+  warnings: string[];
+}
+
+/**
+ * Pure execution gate combining token safety, constant-product slippage impact, oracle deviation, and swap gas cost.
+ */
+export function computeTradePreflight(input: {
+  tokenRisk: TokenRiskComputation;
+  spread: DexSpreadComputation;
+  deepestPool: NormalizedDexPair | null;
+  amountUsd: number;
+  maxSlippagePct: number;
+  swapGasUsd: number | null;
+}): TradePreflightComputation {
+  const { tokenRisk, spread, deepestPool, amountUsd, maxSlippagePct, swapGasUsd } = input;
+
+  let estimatedPriceImpactPct: number | null = null;
+  let maxSafeTradeUsd = 0;
+
+  if (deepestPool && deepestPool.liquidityUsd > 0) {
+    const reserveUsd = deepestPool.liquidityUsd / 2;
+    estimatedPriceImpactPct = Number(((amountUsd / (amountUsd + reserveUsd)) * 100).toFixed(4));
+    const clampedSlip = Math.min(49, Math.max(0.05, maxSlippagePct));
+    maxSafeTradeUsd = Number(
+      ((reserveUsd * (clampedSlip / 100)) / (1 - clampedSlip / 100)).toFixed(2)
+    );
+  }
+
+  const dexFeeEstimatePct = 0.3;
+  const estimatedRoundTripCostPct =
+    estimatedPriceImpactPct !== null
+      ? Number(
+          (
+            (tokenRisk.buyTaxPct ?? 0) +
+            (tokenRisk.sellTaxPct ?? 0) +
+            estimatedPriceImpactPct * 2 +
+            dexFeeEstimatePct * 2
+          ).toFixed(4)
+        )
+      : null;
+
+  const gasCostPctOfTrade =
+    swapGasUsd !== null && amountUsd > 0
+      ? Number(((swapGasUsd / amountUsd) * 100).toFixed(4))
+      : null;
+
+  const blockReasons: string[] = [];
+  const warnings: string[] = [];
+
+  if (tokenRisk.verdict === "DANGER") {
+    blockReasons.push("SAFETY_VERDICT_DANGER");
+  } else if (tokenRisk.verdict === "CAUTION") {
+    warnings.push("SAFETY_VERDICT_CAUTION");
+  }
+
+  if (tokenRisk.isHoneypot) {
+    blockReasons.push("HONEYPOT_DETECTED");
+  }
+
+  if (!deepestPool || deepestPool.liquidityUsd < 1000) {
+    blockReasons.push("INSUFFICIENT_POOL_LIQUIDITY");
+  }
+
+  if (estimatedPriceImpactPct !== null) {
+    if (estimatedPriceImpactPct > maxSlippagePct * 2) {
+      blockReasons.push("PRICE_IMPACT_EXCEEDS_2X_MAX_SLIPPAGE");
+    } else if (estimatedPriceImpactPct > maxSlippagePct) {
+      warnings.push("PRICE_IMPACT_EXCEEDS_MAX_SLIPPAGE");
+    }
+  }
+
+  if (estimatedRoundTripCostPct !== null && estimatedRoundTripCostPct >= 25) {
+    blockReasons.push("EXCESSIVE_ROUND_TRIP_COST");
+  }
+
+  if (spread.oracleDeviationPct !== null && spread.oracleDeviationPct > 5) {
+    warnings.push("HIGH_ORACLE_DEVIATION");
+  }
+
+  if (gasCostPctOfTrade !== null && gasCostPctOfTrade > 2) {
+    warnings.push("HIGH_GAS_COST_SHARE");
+  }
+
+  const verdict: TradePreflightVerdict =
+    blockReasons.length > 0 ? "BLOCK" : warnings.length > 0 ? "CAUTION" : "GO";
+
+  return {
+    verdict,
+    estimatedPriceImpactPct,
+    dexFeeEstimatePct,
+    estimatedRoundTripCostPct,
+    swapGasUsd,
+    gasCostPctOfTrade,
+    maxSafeTradeUsd,
+    recommendedDex: deepestPool?.dexId ?? null,
+    recommendedPairAddress: deepestPool?.pairAddress ?? null,
+    blockReasons,
+    warnings,
+  };
+}

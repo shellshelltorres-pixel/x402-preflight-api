@@ -1,4 +1,11 @@
-export type ToolSlug = "token-safety" | "dex-spread" | "wallet-profile" | "x402-audit";
+export type ToolSlug =
+  | "token-safety"
+  | "dex-spread"
+  | "wallet-profile"
+  | "x402-audit"
+  | "trade-preflight"
+  | "token-batch"
+  | "gas-oracle";
 
 export interface EndpointCatalogEntry {
   slug: ToolSlug;
@@ -17,7 +24,7 @@ export interface EndpointCatalogEntry {
     description: string;
     example: string;
   }>;
-  inputExample: Record<string, string>;
+  inputExample: Record<string, unknown>;
   inputSchema: Record<string, unknown>;
   outputExample: Record<string, unknown>;
   outputSchema: Record<string, unknown>;
@@ -297,6 +304,248 @@ export const ENDPOINT_CATALOG: EndpointCatalogEntry[] = [
         hasWellKnownManifest: { type: "boolean" },
         latencyMs: { type: "number" },
         issues: { type: "array", items: { type: "string" } },
+      },
+    },
+  },
+  {
+    slug: "trade-preflight",
+    method: "GET",
+    path: "/v1/trade-preflight",
+    price: "$0.025",
+    priceUsd: 0.025,
+    serviceName: "PreFlight402 Trade Preflight",
+    title: "All-in-One Trade Execution Preflight & Slippage Gate",
+    description:
+      "Single-call execution gate combining token safety, honeypot simulation, constant-product price impact, gas USD cost, oracle deviation, and GO/CAUTION/BLOCK verdict.",
+    category: "defi-execution",
+    tags: ["web3", "trading", "slippage", "preflight", "base", "defi"],
+    queryParams: [
+      {
+        name: "address",
+        required: true,
+        description: "0x-prefixed EVM token contract address.",
+        example: "0x833589fcd6edb6e08f4c7c32d4f71b54bda02913",
+      },
+      {
+        name: "chain",
+        required: false,
+        description: "EVM chain slug or ID (base, ethereum, arbitrum, polygon, bsc, optimism). Defaults to base.",
+        example: "base",
+      },
+      {
+        name: "amountUsd",
+        required: false,
+        description: "Intended swap size in USD (1 to 10000000). Defaults to 1000.",
+        example: "1000",
+      },
+      {
+        name: "maxSlippagePct",
+        required: false,
+        description: "Maximum acceptable price impact percentage (greater than 0 and less than 50). Defaults to 2.0.",
+        example: "2.0",
+      },
+    ],
+    inputExample: {
+      chain: "base",
+      address: "0x833589fcd6edb6e08f4c7c32d4f71b54bda02913",
+      amountUsd: 1000,
+      maxSlippagePct: 2.0,
+    },
+    inputSchema: {
+      type: "object",
+      properties: {
+        address: { type: "string", description: "0x-prefixed EVM token contract address" },
+        chain: { type: "string", default: "base" },
+        amountUsd: { type: "number", default: 1000 },
+        maxSlippagePct: { type: "number", default: 2.0 },
+      },
+      required: ["address"],
+    },
+    outputExample: {
+      chain: "base",
+      chainId: 8453,
+      address: "0x833589fcd6edb6e08f4c7c32d4f71b54bda02913",
+      symbol: "USDC",
+      amountUsd: 1000,
+      maxSlippagePct: 2.0,
+      verdict: "GO",
+      safetyVerdict: "SAFE",
+      riskScore: 0,
+      isHoneypot: false,
+      buyTaxPct: 0,
+      sellTaxPct: 0,
+      liquidityUsd: 42000000,
+      oraclePriceUsd: 0.9999,
+      oracleDeviationPct: 0.01,
+      grossSpreadPct: 0.04,
+      gasPriceGwei: 0.0085,
+      estimatedPriceImpactPct: 0.0048,
+      estimatedRoundTripCostPct: 0.6096,
+      swapGasUsd: 0.003,
+      gasCostPctOfTrade: 0.0003,
+      maxSafeTradeUsd: 428571.43,
+      recommendedDex: "uniswap",
+      recommendedPairAddress: "0xd0b53d9277642d899df5c87a3966a349a798f224",
+      blockReasons: [],
+      warnings: [],
+      flags: [],
+    },
+    outputSchema: {
+      type: "object",
+      properties: {
+        chain: { type: "string" },
+        verdict: { type: "string", enum: ["GO", "CAUTION", "BLOCK"] },
+        safetyVerdict: { type: "string", enum: ["SAFE", "CAUTION", "DANGER"] },
+        riskScore: { type: "number" },
+        isHoneypot: { type: "boolean" },
+        estimatedPriceImpactPct: { type: ["number", "null"] },
+        estimatedRoundTripCostPct: { type: ["number", "null"] },
+        swapGasUsd: { type: ["number", "null"] },
+        maxSafeTradeUsd: { type: "number" },
+        recommendedDex: { type: ["string", "null"] },
+        blockReasons: { type: "array", items: { type: "string" } },
+        warnings: { type: "array", items: { type: "string" } },
+      },
+    },
+  },
+  {
+    slug: "token-batch",
+    method: "GET",
+    path: "/v1/token-batch",
+    price: "$0.025",
+    priceUsd: 0.025,
+    serviceName: "PreFlight402 Batch Token Screener",
+    title: "Batch EVM Token Safety & Liquidity Screener (2-5 Tokens)",
+    description:
+      "Screens 2 to 5 EVM tokens in parallel using GoPlus, DexScreener batch pools, and DefiLlama pricing, returning safety verdicts and liquidity ranked by risk.",
+    category: "security",
+    tags: ["web3", "batch", "screener", "token-safety", "base", "defi"],
+    queryParams: [
+      {
+        name: "addresses",
+        required: true,
+        description: "Comma-separated list of 2 to 5 0x-prefixed EVM token contract addresses.",
+        example:
+          "0x833589fcd6edb6e08f4c7c32d4f71b54bda02913,0x4200000000000000000000000000000000000006",
+      },
+      {
+        name: "chain",
+        required: false,
+        description: "EVM chain slug or ID (base, ethereum, arbitrum, polygon, bsc, optimism). Defaults to base.",
+        example: "base",
+      },
+    ],
+    inputExample: {
+      chain: "base",
+      addresses:
+        "0x833589fcd6edb6e08f4c7c32d4f71b54bda02913,0x4200000000000000000000000000000000000006",
+    },
+    inputSchema: {
+      type: "object",
+      properties: {
+        addresses: {
+          type: "string",
+          description: "Comma-separated 2 to 5 0x EVM contract addresses",
+        },
+        chain: { type: "string", default: "base" },
+      },
+      required: ["addresses"],
+    },
+    outputExample: {
+      chain: "base",
+      chainId: 8453,
+      requestedCount: 2,
+      safeCount: 2,
+      cautionCount: 0,
+      dangerCount: 0,
+      rankedTokens: [
+        {
+          address: "0x833589fcd6edb6e08f4c7c32d4f71b54bda02913",
+          symbol: "USDC",
+          name: "USD Coin",
+          verdict: "SAFE",
+          riskScore: 0,
+          isHoneypot: false,
+          buyTaxPct: 0,
+          sellTaxPct: 0,
+          priceUsd: 0.9999,
+          liquidityUsd: 42000000,
+          volume24hUsd: 85000000,
+          poolCount: 8,
+          flags: [],
+        },
+      ],
+    },
+    outputSchema: {
+      type: "object",
+      properties: {
+        chain: { type: "string" },
+        requestedCount: { type: "number" },
+        safeCount: { type: "number" },
+        cautionCount: { type: "number" },
+        dangerCount: { type: "number" },
+        rankedTokens: { type: "array", items: { type: "object" } },
+      },
+    },
+  },
+  {
+    slug: "gas-oracle",
+    method: "GET",
+    path: "/v1/gas-oracle",
+    price: "$0.005",
+    priceUsd: 0.005,
+    serviceName: "PreFlight402 Multi-Chain Gas Oracle",
+    title: "Live Multi-Chain EVM Gas Price & Swap Fee USD Oracle",
+    description:
+      "Fetches live RPC gas prices across Base, Ethereum, Arbitrum, Polygon, BSC, and Optimism with USD fee estimates for transfers, DEX swaps, and arbitrage.",
+    category: "infrastructure",
+    tags: ["web3", "gas", "oracle", "multichain", "base", "defi"],
+    queryParams: [
+      {
+        name: "chain",
+        required: false,
+        description:
+          "Target chain slug ('all' for all 6 EVM chains, or base, ethereum, arbitrum, polygon, bsc, optimism). Defaults to all.",
+        example: "all",
+      },
+    ],
+    inputExample: {
+      chain: "all",
+    },
+    inputSchema: {
+      type: "object",
+      properties: {
+        chain: { type: "string", default: "all" },
+      },
+    },
+    outputExample: {
+      scope: "all",
+      cheapestChain: "base",
+      chains: [
+        {
+          chain: "base",
+          chainId: 8453,
+          name: "Base",
+          status: "ok",
+          nativeSymbol: "ETH",
+          nativePriceUsd: 2500,
+          gasPriceWei: "8500000",
+          gasPriceGwei: 0.0085,
+          blockNumber: 28500100,
+          estimates: {
+            erc20TransferUsd: 0.001381,
+            dexSwapUsd: 0.003825,
+            complexArbUsd: 0.007438,
+          },
+        },
+      ],
+    },
+    outputSchema: {
+      type: "object",
+      properties: {
+        scope: { type: "string" },
+        cheapestChain: { type: ["string", "null"] },
+        chains: { type: "array", items: { type: "object" } },
       },
     },
   },

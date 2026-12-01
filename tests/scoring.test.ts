@@ -1,7 +1,10 @@
 import { describe, expect, it } from "vitest";
+import { parseBatchEvmAddresses } from "../src/config/chains.js";
 import {
   computeDexSpread,
+  computeGasCostEstimates,
   computeTokenRisk,
+  computeTradePreflight,
   computeWalletRisk,
   computeX402Audit,
 } from "../src/services/scoring.js";
@@ -286,5 +289,152 @@ describe("computeX402Audit", () => {
     expect(result.issues).toContain("EXPECTED_HTTP_402_GOT_200");
     expect(result.issues).toContain("INVALID_OR_ZERO_PAYTO_ADDRESS");
     expect(result.issues).toContain("MISSING_WELL_KNOWN_X402_MANIFEST");
+  });
+});
+
+describe("computeGasCostEstimates & computeTradePreflight", () => {
+  it("computes USD gas fee estimates across transfer, swap, and arb tiers", () => {
+    const est = computeGasCostEstimates("1000000000", 2000); // 1 gwei, ETH = $2000
+    expect(est.erc20TransferUsd).toBeCloseTo(0.13, 6);
+    expect(est.dexSwapUsd).toBeCloseTo(0.36, 6);
+    expect(est.complexArbUsd).toBeCloseTo(0.7, 6);
+
+    const nullEst = computeGasCostEstimates("1000000000", null);
+    expect(nullEst).toEqual({
+      erc20TransferUsd: null,
+      dexSwapUsd: null,
+      complexArbUsd: null,
+    });
+  });
+
+  it("returns GO for safe liquid token within slippage and gas thresholds", () => {
+    const tokenRisk = computeTokenRisk({
+      goplus: null,
+      honeypot: null,
+      pairs: [makePair({ liquidityUsd: 500000 })],
+      rpc: { hasBytecode: true, bytecodeSizeBytes: 2048, eip1967Implementation: null },
+      sourcesSucceededCount: 3,
+    });
+    const pair = makePair({ dexId: "uniswap", pairAddress: "0xdeep", liquidityUsd: 500000 });
+    const spread = computeDexSpread({ pairs: [pair], oraclePriceUsd: 1.0 });
+
+    const preflight = computeTradePreflight({
+      tokenRisk,
+      spread,
+      deepestPool: pair,
+      amountUsd: 1000,
+      maxSlippagePct: 2.0,
+      swapGasUsd: 0.01,
+    });
+
+    expect(preflight.verdict).toBe("GO");
+    expect(preflight.blockReasons).toEqual([]);
+    expect(preflight.warnings).toEqual([]);
+    expect(preflight.estimatedPriceImpactPct).toBeCloseTo(0.3984, 3);
+    expect(preflight.maxSafeTradeUsd).toBeGreaterThan(5000);
+    expect(preflight.recommendedDex).toBe("uniswap");
+  });
+
+  it("returns CAUTION when impact exceeds maxSlippagePct (up to 2x) or gas share is high", () => {
+    const tokenRisk = computeTokenRisk({
+      goplus: null,
+      honeypot: null,
+      pairs: [makePair({ liquidityUsd: 100000 })],
+      rpc: { hasBytecode: true, bytecodeSizeBytes: 2048, eip1967Implementation: null },
+      sourcesSucceededCount: 3,
+    });
+    const pair = makePair({ liquidityUsd: 100000 }); // reserveUsd = 50000
+    const spread = computeDexSpread({ pairs: [pair], oraclePriceUsd: 1.0 });
+
+    const preflight = computeTradePreflight({
+      tokenRisk,
+      spread,
+      deepestPool: pair,
+      amountUsd: 1200, // impact ~ 1200 / 51200 = 2.3438% -> > 2.0%, <= 4.0%
+      maxSlippagePct: 2.0,
+      swapGasUsd: 0.05,
+    });
+
+    expect(preflight.verdict).toBe("CAUTION");
+    expect(preflight.warnings).toContain("PRICE_IMPACT_EXCEEDS_MAX_SLIPPAGE");
+    expect(preflight.blockReasons).toEqual([]);
+  });
+
+  it("returns BLOCK on honeypot or excessive price impact (> 2x maxSlippagePct)", () => {
+    const honeypotRisk = computeTokenRisk({
+      goplus: null,
+      honeypot: {
+        isHoneypot: true,
+        simulationSuccess: false,
+        buyTaxPct: 0,
+        sellTaxPct: 99,
+        transferTaxPct: 0,
+        tokenName: "Scam",
+        tokenSymbol: "SCAM",
+        riskLabel: "honeypot",
+        riskLevel: 100,
+        pairLiquidityUsd: 200000,
+      },
+      pairs: [makePair({ liquidityUsd: 200000 })],
+      rpc: { hasBytecode: true, bytecodeSizeBytes: 2000, eip1967Implementation: null },
+      sourcesSucceededCount: 3,
+    });
+    const pair = makePair({ liquidityUsd: 200000 });
+    const spread = computeDexSpread({ pairs: [pair], oraclePriceUsd: 1.0 });
+
+    const blockedHoneypot = computeTradePreflight({
+      tokenRisk: honeypotRisk,
+      spread,
+      deepestPool: pair,
+      amountUsd: 500,
+      maxSlippagePct: 2.0,
+      swapGasUsd: 0.01,
+    });
+    expect(blockedHoneypot.verdict).toBe("BLOCK");
+    expect(blockedHoneypot.blockReasons).toContain("HONEYPOT_DETECTED");
+
+    const cleanRisk = computeTokenRisk({
+      goplus: null,
+      honeypot: null,
+      pairs: [makePair({ liquidityUsd: 20000 })],
+      rpc: { hasBytecode: true, bytecodeSizeBytes: 2000, eip1967Implementation: null },
+      sourcesSucceededCount: 3,
+    });
+    const smallPair = makePair({ liquidityUsd: 20000 }); // reserveUsd = 10000
+    const blockedImpact = computeTradePreflight({
+      tokenRisk: cleanRisk,
+      spread: computeDexSpread({ pairs: [smallPair], oraclePriceUsd: 1.0 }),
+      deepestPool: smallPair,
+      amountUsd: 1000, // impact ~ 9.09% > 2 * 2%
+      maxSlippagePct: 2.0,
+      swapGasUsd: 0.01,
+    });
+    expect(blockedImpact.verdict).toBe("BLOCK");
+    expect(blockedImpact.blockReasons).toContain("PRICE_IMPACT_EXCEEDS_2X_MAX_SLIPPAGE");
+  });
+});
+
+describe("parseBatchEvmAddresses", () => {
+  it("deduplicates valid addresses and rejects invalid or out-of-range inputs", () => {
+    const a1 = "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913";
+    const a2 = "0x4200000000000000000000000000000000000006";
+    const valid = parseBatchEvmAddresses(`${a1}, ${a2}, ${a1.toLowerCase()}`);
+    expect(valid).toEqual({
+      ok: true,
+      addresses: [a1.toLowerCase(), a2.toLowerCase()],
+    });
+
+    expect(parseBatchEvmAddresses(a1).ok).toBe(false);
+    expect(parseBatchEvmAddresses(`${a1},not-valid`).ok).toBe(false);
+    expect(
+      parseBatchEvmAddresses([
+        a1,
+        a2,
+        "0x1111111111111111111111111111111111111111",
+        "0x2222222222222222222222222222222222222222",
+        "0x3333333333333333333333333333333333333333",
+        "0x4444444444444444444444444444444444444444",
+      ]).ok
+    ).toBe(false);
   });
 });

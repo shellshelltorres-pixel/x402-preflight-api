@@ -22,6 +22,7 @@ import {
   SUPPORTED_CHAIN_SLUGS,
   isNonZeroEvmAddress,
   isValidEvmAddress,
+  parseBatchEvmAddresses,
   resolveChain,
 } from "./config/chains.js";
 import {
@@ -44,7 +45,10 @@ import {
   type FetchLike,
 } from "./lib/http.js";
 import { analyzeDexSpread } from "./services/dexSpread.js";
+import { analyzeGasOracle } from "./services/gasOracle.js";
+import { analyzeTokenBatch } from "./services/tokenBatch.js";
 import { analyzeTokenSafety } from "./services/tokenSafety.js";
+import { analyzeTradePreflight } from "./services/tradePreflight.js";
 import { analyzeWalletProfile } from "./services/walletProfile.js";
 import { analyzeX402Endpoint } from "./services/x402Audit.js";
 
@@ -72,6 +76,11 @@ const evmQuerySchema = z.object({
 
 const auditQuerySchema = z.object({
   url: z.string({ required_error: "Query parameter 'url' is required." }).min(1),
+});
+
+const tradePreflightQuerySchema = evmQuerySchema.extend({
+  amountUsd: z.coerce.number().finite().min(1).max(10_000_000).default(1000),
+  maxSlippagePct: z.coerce.number().finite().gt(0).lt(50).default(2.0),
 });
 
 function resolvePublicOrigin(requestUrl: string, configuredBaseUrl?: string): string {
@@ -209,6 +218,24 @@ export function createApp(config: AppConfig, deps: AppDeps = {}) {
       return next();
     }
 
+    if (c.req.path === "/v1/gas-oracle") {
+      const chainParam = c.req.query("chain");
+      if (
+        chainParam !== undefined &&
+        chainParam.trim().toLowerCase() !== "all" &&
+        !resolveChain(chainParam)
+      ) {
+        return c.json(
+          {
+            error: "INVALID_CHAIN",
+            message: `Unsupported chain '${chainParam}'. Use 'all' or one of: ${SUPPORTED_CHAIN_SLUGS.join(", ")}.`,
+          },
+          400
+        );
+      }
+      return next();
+    }
+
     const chainParam = c.req.query("chain");
     if (chainParam !== undefined && !resolveChain(chainParam)) {
       return c.json(
@@ -220,6 +247,17 @@ export function createApp(config: AppConfig, deps: AppDeps = {}) {
       );
     }
 
+    if (c.req.path === "/v1/token-batch") {
+      const addressesParam = c.req.query("addresses");
+      if (addressesParam !== undefined) {
+        const parsed = parseBatchEvmAddresses(addressesParam);
+        if (!parsed.ok) {
+          return c.json({ error: "INVALID_ADDRESSES", message: parsed.message }, 400);
+        }
+      }
+      return next();
+    }
+
     const addressParam = c.req.query("address");
     if (addressParam !== undefined && !isValidEvmAddress(addressParam)) {
       return c.json(
@@ -229,6 +267,37 @@ export function createApp(config: AppConfig, deps: AppDeps = {}) {
         },
         400
       );
+    }
+
+    if (c.req.path === "/v1/trade-preflight") {
+      const amountParam = c.req.query("amountUsd");
+      if (amountParam !== undefined) {
+        const amountVal = amountParam.trim() === "" ? Number.NaN : Number(amountParam);
+        if (!Number.isFinite(amountVal) || amountVal < 1 || amountVal > 10_000_000) {
+          return c.json(
+            {
+              error: "INVALID_AMOUNT_USD",
+              message: "Query parameter 'amountUsd' must be a number between 1 and 10000000.",
+            },
+            400
+          );
+        }
+      }
+
+      const slipParam = c.req.query("maxSlippagePct");
+      if (slipParam !== undefined) {
+        const slipVal = slipParam.trim() === "" ? Number.NaN : Number(slipParam);
+        if (!Number.isFinite(slipVal) || slipVal <= 0 || slipVal >= 50) {
+          return c.json(
+            {
+              error: "INVALID_MAX_SLIPPAGE_PCT",
+              message:
+                "Query parameter 'maxSlippagePct' must be greater than 0 and less than 50.",
+            },
+            400
+          );
+        }
+      }
     }
 
     return next();
@@ -591,6 +660,120 @@ export function createApp(config: AppConfig, deps: AppDeps = {}) {
       if (error instanceof SsrfValidationError) {
         return c.json({ error: "INVALID_OR_UNSAFE_URL", message: error.message }, 400);
       }
+      if (error instanceof UpstreamHttpError) {
+        return c.json({ error: "UPSTREAM_UNAVAILABLE", message: error.message }, 502);
+      }
+      throw error;
+    }
+  });
+
+  app.get("/v1/trade-preflight", async (c) => {
+    const parsed = tradePreflightQuerySchema.safeParse({
+      chain: c.req.query("chain"),
+      address: c.req.query("address"),
+      amountUsd: c.req.query("amountUsd"),
+      maxSlippagePct: c.req.query("maxSlippagePct"),
+    });
+    if (!parsed.success) {
+      return c.json(
+        {
+          error: "INVALID_QUERY",
+          details: parsed.error.flatten().fieldErrors,
+        },
+        400
+      );
+    }
+
+    const chain = resolveChain(parsed.data.chain);
+    if (!chain) {
+      return c.json(
+        {
+          error: "INVALID_CHAIN",
+          message: `Unsupported chain '${parsed.data.chain}'.`,
+        },
+        400
+      );
+    }
+
+    try {
+      const report = await analyzeTradePreflight(
+        chain,
+        parsed.data.address,
+        parsed.data.amountUsd,
+        parsed.data.maxSlippagePct,
+        fetchImpl
+      );
+      return c.json(report);
+    } catch (error) {
+      if (error instanceof UpstreamHttpError) {
+        return c.json({ error: "UPSTREAM_UNAVAILABLE", message: error.message }, 502);
+      }
+      throw error;
+    }
+  });
+
+  app.get("/v1/token-batch", async (c) => {
+    const rawAddresses = c.req.query("addresses");
+    if (!rawAddresses || rawAddresses.trim() === "") {
+      return c.json(
+        {
+          error: "INVALID_QUERY",
+          message: "Query parameter 'addresses' is required (2 to 5 comma-separated 0x addresses).",
+        },
+        400
+      );
+    }
+
+    const batch = parseBatchEvmAddresses(rawAddresses);
+    if (!batch.ok) {
+      return c.json({ error: "INVALID_ADDRESSES", message: batch.message }, 400);
+    }
+
+    const chainParam = c.req.query("chain");
+    const chain = resolveChain(chainParam);
+    if (!chain) {
+      return c.json(
+        {
+          error: "INVALID_CHAIN",
+          message: `Unsupported chain '${chainParam}'.`,
+        },
+        400
+      );
+    }
+
+    try {
+      const report = await analyzeTokenBatch(chain, batch.addresses, fetchImpl);
+      return c.json(report);
+    } catch (error) {
+      if (error instanceof UpstreamHttpError) {
+        return c.json({ error: "UPSTREAM_UNAVAILABLE", message: error.message }, 502);
+      }
+      throw error;
+    }
+  });
+
+  app.get("/v1/gas-oracle", async (c) => {
+    const rawChain = c.req.query("chain");
+    let target: NonNullable<ReturnType<typeof resolveChain>> | "all" = "all";
+
+    if (rawChain && rawChain.trim() !== "" && rawChain.trim().toLowerCase() !== "all") {
+      const resolved = resolveChain(rawChain);
+      if (!resolved) {
+        return c.json(
+          {
+            error: "INVALID_CHAIN",
+            message: `Unsupported chain '${rawChain}'. Use 'all' or one of: ${SUPPORTED_CHAIN_SLUGS.join(", ")}.`,
+          },
+          400
+        );
+      }
+      target = resolved;
+    }
+
+    try {
+      const report = await analyzeGasOracle(target, fetchImpl);
+      return c.json(report);
+    } catch (error) {
       if (error instanceof UpstreamHttpError) {
         return c.json({ error: "UPSTREAM_UNAVAILABLE", message: error.message }, 502);
       }

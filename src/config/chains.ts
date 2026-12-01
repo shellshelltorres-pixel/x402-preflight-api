@@ -14,6 +14,8 @@ export interface ChainConfig {
   llamaPrefix: string;
   dexScreenerChainId: string;
   caip2: string;
+  nativeSymbol: "ETH" | "POL" | "BNB";
+  nativeLlamaKey: string;
 }
 
 export const CHAINS: Record<SupportedChainSlug, ChainConfig> = {
@@ -25,6 +27,8 @@ export const CHAINS: Record<SupportedChainSlug, ChainConfig> = {
     llamaPrefix: "base",
     dexScreenerChainId: "base",
     caip2: "eip155:8453",
+    nativeSymbol: "ETH",
+    nativeLlamaKey: "coingecko:ethereum",
   },
   ethereum: {
     slug: "ethereum",
@@ -34,6 +38,8 @@ export const CHAINS: Record<SupportedChainSlug, ChainConfig> = {
     llamaPrefix: "ethereum",
     dexScreenerChainId: "ethereum",
     caip2: "eip155:1",
+    nativeSymbol: "ETH",
+    nativeLlamaKey: "coingecko:ethereum",
   },
   arbitrum: {
     slug: "arbitrum",
@@ -43,6 +49,8 @@ export const CHAINS: Record<SupportedChainSlug, ChainConfig> = {
     llamaPrefix: "arbitrum",
     dexScreenerChainId: "arbitrum",
     caip2: "eip155:42161",
+    nativeSymbol: "ETH",
+    nativeLlamaKey: "coingecko:ethereum",
   },
   polygon: {
     slug: "polygon",
@@ -52,6 +60,8 @@ export const CHAINS: Record<SupportedChainSlug, ChainConfig> = {
     llamaPrefix: "polygon",
     dexScreenerChainId: "polygon",
     caip2: "eip155:137",
+    nativeSymbol: "POL",
+    nativeLlamaKey: "coingecko:polygon-ecosystem-token",
   },
   bsc: {
     slug: "bsc",
@@ -61,6 +71,8 @@ export const CHAINS: Record<SupportedChainSlug, ChainConfig> = {
     llamaPrefix: "bsc",
     dexScreenerChainId: "bsc",
     caip2: "eip155:56",
+    nativeSymbol: "BNB",
+    nativeLlamaKey: "coingecko:binancecoin",
   },
   optimism: {
     slug: "optimism",
@@ -70,6 +82,8 @@ export const CHAINS: Record<SupportedChainSlug, ChainConfig> = {
     llamaPrefix: "optimism",
     dexScreenerChainId: "optimism",
     caip2: "eip155:10",
+    nativeSymbol: "ETH",
+    nativeLlamaKey: "coingecko:ethereum",
   },
 };
 
@@ -126,4 +140,43 @@ export function isValidEvmAddress(address: string): boolean {
 export function isNonZeroEvmAddress(address: string): boolean {
   const trimmed = address.trim();
   return EVM_ADDRESS_RE.test(trimmed) && !ZERO_EVM_ADDRESS_RE.test(trimmed);
+}
+
+/**
+ * Parses and deduplicates 2-5 0x-prefixed EVM addresses from a comma-separated string or array.
+ */
+export function parseBatchEvmAddresses(
+  raw: string | string[]
+): { ok: true; addresses: string[] } | { ok: false; message: string } {
+  const parts = Array.isArray(raw)
+    ? raw.flatMap((item) => item.split(","))
+    : raw.split(",");
+
+  const deduped: string[] = [];
+  const seen = new Set<string>();
+
+  for (const part of parts) {
+    const trimmed = part.trim();
+    if (!trimmed) continue;
+    if (!isValidEvmAddress(trimmed)) {
+      return {
+        ok: false,
+        message: `Invalid EVM address '${trimmed}' in batch list.`,
+      };
+    }
+    const lower = trimmed.toLowerCase();
+    if (!seen.has(lower)) {
+      seen.add(lower);
+      deduped.push(lower);
+    }
+  }
+
+  if (deduped.length < 2 || deduped.length > 5) {
+    return {
+      ok: false,
+      message: "Batch screening requires between 2 and 5 unique valid 0x EVM addresses.",
+    };
+  }
+
+  return { ok: true, addresses: deduped };
 }

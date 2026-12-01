@@ -70,6 +70,9 @@ describe("PreFlight402 Hono App & x402 Integration", () => {
       "https://preflight.example.com/v1/dex-spread",
       "https://preflight.example.com/v1/wallet-profile",
       "https://preflight.example.com/v1/x402-audit",
+      "https://preflight.example.com/v1/trade-preflight",
+      "https://preflight.example.com/v1/token-batch",
+      "https://preflight.example.com/v1/gas-oracle",
     ]);
 
     const manifestRes = await app.request("https://preflight.example.com/.well-known/x402.json");
@@ -86,12 +89,15 @@ describe("PreFlight402 Hono App & x402 Integration", () => {
     };
     expect(manifestJson.x402Version).toBe(2);
     expect(manifestJson.payTo).toBe(TEST_COLD_WALLET);
-    expect(manifestJson.services).toHaveLength(4);
-    expect(manifestJson.resources).toHaveLength(4);
+    expect(manifestJson.services).toHaveLength(7);
+    expect(manifestJson.resources).toHaveLength(7);
     expect(manifestJson.resources.map((r) => r.accepts[0].amount)).toEqual([
       "15000",
       "10000",
       "10000",
+      "5000",
+      "25000",
+      "25000",
       "5000",
     ]);
     expect(manifestJson.resources[0].accepts[0].asset).toBe(
@@ -138,7 +144,15 @@ describe("PreFlight402 Hono App & x402 Integration", () => {
     expect(llmsRes.status).toBe(200);
     expect(await llmsRes.text()).toContain("PreFlight402");
 
-    for (const tool of ["token-safety", "dex-spread", "wallet-profile", "x402-audit"]) {
+    for (const tool of [
+      "token-safety",
+      "dex-spread",
+      "wallet-profile",
+      "x402-audit",
+      "trade-preflight",
+      "token-batch",
+      "gas-oracle",
+    ]) {
       const sampleRes = await app.request(`https://preflight.example.com/v1/sample/${tool}`);
       expect(sampleRes.status).toBe(200);
       const sampleJson = (await sampleRes.json()) as { sample: boolean; tool: string };
@@ -163,6 +177,9 @@ describe("PreFlight402 Hono App & x402 Integration", () => {
       "GET /v1/dex-spread",
       "GET /v1/wallet-profile",
       "GET /v1/x402-audit",
+      "GET /v1/trade-preflight",
+      "GET /v1/token-batch",
+      "GET /v1/gas-oracle",
     ]);
     for (const key of keys) {
       expect(key).not.toContain("*");
@@ -184,6 +201,12 @@ describe("PreFlight402 Hono App & x402 Integration", () => {
       `https://preflight.example.com/v1/dex-spread?chain=base&address=${TEST_TOKEN}`,
       `https://preflight.example.com/v1/wallet-profile?chain=base&address=${TEST_COLD_WALLET}`,
       `https://preflight.example.com/v1/x402-audit?url=${encodeURIComponent("https://api.example.com/v1/data")}`,
+      `https://preflight.example.com/v1/trade-preflight?chain=base&address=${TEST_TOKEN}&amountUsd=1000`,
+      `https://preflight.example.com/v1/token-batch?chain=base&addresses=${TEST_TOKEN},0x4200000000000000000000000000000000000006`,
+      `https://preflight.example.com/v1/gas-oracle?chain=all`,
+      `https://preflight.example.com/v1/trade-preflight`,
+      `https://preflight.example.com/v1/token-batch`,
+      `https://preflight.example.com/v1/gas-oracle`,
     ];
 
     for (const url of paidUrls) {
@@ -272,6 +295,17 @@ describe("PreFlight402 Hono App & x402 Integration", () => {
     expect(res.status).toBe(400);
     const json = (await res.json()) as { error: string };
     expect(json.error).toBe("INVALID_OR_UNSAFE_URL");
+
+    const invalidRequests = [
+      "/v1/token-batch?addresses=0xbad",
+      `/v1/trade-preflight?address=${TEST_TOKEN}&amountUsd=-5`,
+      `/v1/trade-preflight?address=${TEST_TOKEN}&maxSlippagePct=75`,
+      "/v1/gas-oracle?chain=solana",
+    ];
+    for (const path of invalidRequests) {
+      const badRes = await app.request(`https://preflight.example.com${path}`);
+      expect(badRes.status).toBe(400);
+    }
   });
 
   it("returns 503 on paid routes when PAY_TO_ADDRESS is placeholder 0x000...000, while free routes stay 200", async () => {
@@ -294,6 +328,9 @@ describe("PreFlight402 Hono App & x402 Integration", () => {
       `/v1/dex-spread?chain=base&address=${TEST_TOKEN}`,
       `/v1/wallet-profile?chain=base&address=${TEST_COLD_WALLET}`,
       `/v1/x402-audit?url=${encodeURIComponent("https://api.example.com/v1/data")}`,
+      `/v1/trade-preflight?chain=base&address=${TEST_TOKEN}`,
+      `/v1/token-batch?chain=base&addresses=${TEST_TOKEN},0x4200000000000000000000000000000000000006`,
+      "/v1/gas-oracle?chain=all",
     ]) {
       const paidRes = await app.request(`https://preflight.example.com${path}`);
       expect(paidRes.status).toBe(503);
@@ -322,6 +359,16 @@ describe("PreFlight402 Hono App & x402 Integration", () => {
                 sell_tax: "0",
                 holder_count: "500000",
               },
+              "0x4200000000000000000000000000000000000006": {
+                token_name: "Wrapped Ether",
+                token_symbol: "WETH",
+                is_open_source: "1",
+                is_proxy: "0",
+                is_honeypot: "0",
+                buy_tax: "0",
+                sell_tax: "0",
+                holder_count: "900000",
+              },
             },
           }),
           { status: 200, headers: { "content-type": "application/json" } }
@@ -347,6 +394,36 @@ describe("PreFlight402 Hono App & x402 Integration", () => {
       if (url.startsWith("https://api.honeypot.is/v2/IsHoneypot")) {
         // Simulate partial upstream failure on Honeypot.is to verify graceful degradation!
         return new Response("upstream timeout", { status: 504 });
+      }
+
+      if (url.startsWith("https://api.dexscreener.com/tokens/v1/base/")) {
+        return new Response(
+          JSON.stringify([
+            {
+              chainId: "base",
+              dexId: "uniswap",
+              pairAddress: "0xpoolA",
+              baseToken: { address: TEST_TOKEN, symbol: "USDC" },
+              quoteToken: { address: "0x4200000000000000000000000000000000000006", symbol: "WETH" },
+              priceUsd: "1.000",
+              liquidity: { usd: 250000 },
+              volume: { h24: 1000000 },
+              txns: { h24: { buys: 500, sells: 500 } },
+            },
+            {
+              chainId: "base",
+              dexId: "aerodrome",
+              pairAddress: "0xpoolWeth",
+              baseToken: { address: "0x4200000000000000000000000000000000000006", symbol: "WETH" },
+              quoteToken: { address: TEST_TOKEN, symbol: "USDC" },
+              priceUsd: "2500",
+              liquidity: { usd: 900000 },
+              volume: { h24: 3000000 },
+              txns: { h24: { buys: 900, sells: 800 } },
+            },
+          ]),
+          { status: 200, headers: { "content-type": "application/json" } }
+        );
       }
 
       if (url.startsWith("https://api.dexscreener.com/latest/dex/tokens/")) {
@@ -386,13 +463,29 @@ describe("PreFlight402 Hono App & x402 Integration", () => {
           JSON.stringify({
             coins: {
               [`base:${TEST_TOKEN}`]: { price: 1.0, symbol: "USDC", decimals: 6, confidence: 0.99 },
+              "base:0x4200000000000000000000000000000000000006": {
+                price: 2500,
+                symbol: "WETH",
+                decimals: 18,
+                confidence: 0.99,
+              },
+              "coingecko:ethereum": { price: 2500, symbol: "ETH", confidence: 0.99 },
+              "coingecko:polygon-ecosystem-token": { price: 0.5, symbol: "POL", confidence: 0.99 },
+              "coingecko:binancecoin": { price: 600, symbol: "BNB", confidence: 0.99 },
             },
           }),
           { status: 200, headers: { "content-type": "application/json" } }
         );
       }
 
-      if (url === "https://mainnet.base.org") {
+      if (
+        url === "https://mainnet.base.org" ||
+        url === "https://ethereum-rpc.publicnode.com" ||
+        url === "https://arb1.arbitrum.io/rpc" ||
+        url === "https://polygon-bor-rpc.publicnode.com" ||
+        url === "https://bsc-dataseed.binance.org" ||
+        url === "https://mainnet.optimism.io"
+      ) {
         const body = JSON.parse(String(init?.body ?? "{}")) as { method?: string; params?: string[] };
         const target = body.params?.[0]?.toLowerCase();
         if (body.method === "eth_getCode") {
@@ -425,6 +518,20 @@ describe("PreFlight402 Hono App & x402 Integration", () => {
             JSON.stringify({ jsonrpc: "2.0", id: 1, result: "0xde0b6b3a7640000" }),
             { status: 200 }
           );
+        }
+        if (body.method === "eth_gasPrice") {
+          const hexGas =
+            url === "https://mainnet.base.org"
+              ? "0xf4240" // 0.001 gwei ($0.00045 swap)
+              : "0x4a817c800"; // 20 gwei ($0.0018 on Polygon, higher on others)
+          return new Response(JSON.stringify({ jsonrpc: "2.0", id: 1, result: hexGas }), {
+            status: 200,
+          });
+        }
+        if (body.method === "eth_blockNumber") {
+          return new Response(JSON.stringify({ jsonrpc: "2.0", id: 1, result: "0x1b2e644" }), {
+            status: 200,
+          });
         }
       }
 
@@ -516,6 +623,45 @@ describe("PreFlight402 Hono App & x402 Integration", () => {
     expect(auditJson.trustScore).toBe(100);
     expect(auditJson.isPayable).toBe(true);
     expect(auditJson.hasWellKnownManifest).toBe(true);
+
+    const preflightRes = await app.request(
+      `https://preflight.example.com/v1/trade-preflight?chain=base&address=${TEST_TOKEN}&amountUsd=1000&maxSlippagePct=2`
+    );
+    expect(preflightRes.status).toBe(200);
+    const preflightJson = (await preflightRes.json()) as {
+      verdict: string;
+      safetyVerdict: string;
+      recommendedDex: string;
+      swapGasUsd: number;
+    };
+    expect(preflightJson.verdict).toBe("GO");
+    expect(preflightJson.safetyVerdict).toBe("SAFE");
+    expect(preflightJson.recommendedDex).toBe("uniswap");
+    expect(preflightJson.swapGasUsd).toBeGreaterThan(0);
+
+    const batchRes = await app.request(
+      `https://preflight.example.com/v1/token-batch?chain=base&addresses=${TEST_TOKEN},0x4200000000000000000000000000000000000006`
+    );
+    expect(batchRes.status).toBe(200);
+    const batchJson = (await batchRes.json()) as {
+      requestedCount: number;
+      safeCount: number;
+      rankedTokens: Array<{ symbol: string }>;
+    };
+    expect(batchJson.requestedCount).toBe(2);
+    expect(batchJson.safeCount).toBe(2);
+    expect(batchJson.rankedTokens).toHaveLength(2);
+
+    const gasRes = await app.request("https://preflight.example.com/v1/gas-oracle?chain=all");
+    expect(gasRes.status).toBe(200);
+    const gasJson = (await gasRes.json()) as {
+      scope: string;
+      cheapestChain: string;
+      chains: Array<{ chain: string; status: string }>;
+    };
+    expect(gasJson.scope).toBe("all");
+    expect(gasJson.cheapestChain).toBe("base");
+    expect(gasJson.chains).toHaveLength(6);
   });
 
   it("returns 502 when all upstream sources fail", async () => {
