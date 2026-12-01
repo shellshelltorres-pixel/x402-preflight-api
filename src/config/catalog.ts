@@ -311,8 +311,21 @@ const USDC_ASSET_BY_CAIP2: Record<string, string> = {
   "eip155:84532": "0x036CbD53842c5426634e7929541eC2318f3dCF7e",
 };
 
-function resolveUsdcAssetAddress(network: string): string {
+export function resolveUsdcAssetAddress(network: string): string {
   return USDC_ASSET_BY_CAIP2[network] ?? USDC_ASSET_BY_CAIP2["eip155:8453"];
+}
+
+export function usdToUsdcAtomic(priceUsd: number): string {
+  return String(Math.round(priceUsd * 1_000_000));
+}
+
+export function buildWellKnownX402CompatManifest(params: { origin: string }) {
+  return {
+    version: 1,
+    resources: ENDPOINT_CATALOG.map((item) => `${params.origin}${item.path}`),
+    instructions:
+      "PreFlight402: pay-per-request Web3 token safety, cross-DEX spread, wallet screening & x402 endpoint audit API on Base Mainnet (USDC). OpenAPI spec at /openapi.json.",
+  };
 }
 
 export function buildWellKnownX402Manifest(params: {
@@ -345,7 +358,7 @@ export function buildWellKnownX402Manifest(params: {
           scheme: "exact",
           network: params.network,
           asset: usdcAsset,
-          amount: String(Math.round(item.priceUsd * 1_000_000)),
+          amount: usdToUsdcAtomic(item.priceUsd),
           payTo: params.payTo,
           extra: {
             name: "USD Coin",
@@ -389,14 +402,25 @@ export function buildOpenApiSpec(params: {
     "/health": {
       get: {
         summary: "Health & Configuration Status",
+        security: [],
         responses: {
           "200": { description: "Worker is online" },
+        },
+      },
+    },
+    "/.well-known/x402": {
+      get: {
+        summary: "x402 Discovery Fan-Out Manifest",
+        security: [],
+        responses: {
+          "200": { description: "x402scan-compatible discovery manifest JSON" },
         },
       },
     },
     "/.well-known/x402.json": {
       get: {
         summary: "x402 v2 Static Discovery Manifest",
+        security: [],
         responses: {
           "200": { description: "Discovery manifest JSON" },
         },
@@ -409,11 +433,14 @@ export function buildOpenApiSpec(params: {
       get: {
         summary: item.title,
         description: `${item.description} Requires x402 micropayment of ${item.price} USDC on ${params.network} to ${params.payTo}.`,
-        "x-x402": {
-          price: item.price,
-          network: params.network,
-          asset: "USDC",
-          payTo: params.payTo,
+        "x-payment-info": {
+          protocols: ["x402"],
+          pricingMode: "fixed",
+          price: {
+            mode: "fixed",
+            currency: "USD",
+            amount: item.priceUsd.toFixed(3),
+          },
         },
         parameters: item.queryParams.map((q) => ({
           name: q.name,
@@ -434,13 +461,21 @@ export function buildOpenApiSpec(params: {
             },
           },
           "400": { description: "Invalid query parameters" },
-          "402": { description: "x402 Payment Required challenge" },
+          "402": {
+            description: "x402 Payment Required challenge",
+            content: {
+              "application/json": {
+                schema: { type: "object" },
+              },
+            },
+          },
         },
       },
     };
     paths[`/v1/sample/${item.slug}`] = {
       get: {
         summary: `Free sample output for ${item.slug}`,
+        security: [],
         responses: {
           "200": {
             description: "Deterministic sample JSON",
@@ -462,6 +497,12 @@ export function buildOpenApiSpec(params: {
       version: "1.0.0",
       description:
         "Keyless, permissionless pre-trade token safety, cross-DEX spread, counterparty screening, and x402 endpoint auditor monetized via Base USDC micropayments.",
+      contact: {
+        name: "PreFlight402",
+        url: "https://github.com/shellshelltorres-pixel/x402-preflight-api",
+      },
+      "x-guidance":
+        "Pay per request using x402 exact USDC on Base Mainnet (eip155:8453). Supported EVM chains: base, ethereum, arbitrum, polygon, bsc, optimism. Inspect free sample outputs via /v1/sample/{tool} before calling paid endpoints.",
     },
     servers: [{ url: params.origin }],
     paths,

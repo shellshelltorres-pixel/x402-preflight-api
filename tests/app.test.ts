@@ -58,40 +58,78 @@ describe("PreFlight402 Hono App & x402 Integration", () => {
     expect(healthJson.ok).toBe(true);
     expect(healthJson.walletConfigured).toBe(true);
 
-    for (const manifestPath of ["/.well-known/x402", "/.well-known/x402.json"]) {
-      const manifestRes = await app.request(`https://preflight.example.com${manifestPath}`);
-      expect(manifestRes.status).toBe(200);
-      const manifestJson = (await manifestRes.json()) as {
-        x402Version: number;
-        payTo: string;
-        services: Array<{ path: string }>;
-        resources: Array<{
-          path: string;
-          url: string;
-          accepts: Array<{ amount: string; asset: string; network: string; payTo: string }>;
-        }>;
-      };
-      expect(manifestJson.x402Version).toBe(2);
-      expect(manifestJson.payTo).toBe(TEST_COLD_WALLET);
-      expect(manifestJson.services).toHaveLength(4);
-      expect(manifestJson.resources).toHaveLength(4);
-      expect(manifestJson.resources.map((r) => r.accepts[0].amount)).toEqual([
-        "15000",
-        "10000",
-        "10000",
-        "5000",
-      ]);
-      expect(manifestJson.resources[0].accepts[0].asset).toBe(
-        "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913"
-      );
-      expect(manifestJson.resources[0].accepts[0].payTo).toBe(TEST_COLD_WALLET);
-    }
+    const compatRes = await app.request("https://preflight.example.com/.well-known/x402");
+    expect(compatRes.status).toBe(200);
+    const compatJson = (await compatRes.json()) as {
+      version: number;
+      resources: string[];
+    };
+    expect(compatJson.version).toBe(1);
+    expect(compatJson.resources).toEqual([
+      "https://preflight.example.com/v1/token-safety",
+      "https://preflight.example.com/v1/dex-spread",
+      "https://preflight.example.com/v1/wallet-profile",
+      "https://preflight.example.com/v1/x402-audit",
+    ]);
+
+    const manifestRes = await app.request("https://preflight.example.com/.well-known/x402.json");
+    expect(manifestRes.status).toBe(200);
+    const manifestJson = (await manifestRes.json()) as {
+      x402Version: number;
+      payTo: string;
+      services: Array<{ path: string }>;
+      resources: Array<{
+        path: string;
+        url: string;
+        accepts: Array<{ amount: string; asset: string; network: string; payTo: string }>;
+      }>;
+    };
+    expect(manifestJson.x402Version).toBe(2);
+    expect(manifestJson.payTo).toBe(TEST_COLD_WALLET);
+    expect(manifestJson.services).toHaveLength(4);
+    expect(manifestJson.resources).toHaveLength(4);
+    expect(manifestJson.resources.map((r) => r.accepts[0].amount)).toEqual([
+      "15000",
+      "10000",
+      "10000",
+      "5000",
+    ]);
+    expect(manifestJson.resources[0].accepts[0].asset).toBe(
+      "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913"
+    );
+    expect(manifestJson.resources[0].accepts[0].payTo).toBe(TEST_COLD_WALLET);
 
     const openApiRes = await app.request("https://preflight.example.com/openapi.json");
     expect(openApiRes.status).toBe(200);
-    const openApiJson = (await openApiRes.json()) as { openapi: string; paths: Record<string, unknown> };
+    const openApiJson = (await openApiRes.json()) as {
+      openapi: string;
+      info: { contact?: { url?: string }; "x-guidance"?: string };
+      paths: Record<
+        string,
+        {
+          get?: {
+            security?: unknown[];
+            "x-payment-info"?: { protocols?: string[]; price?: { mode?: string } };
+          };
+        }
+      >;
+    };
     expect(openApiJson.openapi).toBe("3.1.0");
-    expect(openApiJson.paths["/v1/token-safety"]).toBeDefined();
+    expect(openApiJson.info.contact?.url).toBeTruthy();
+    expect(openApiJson.info["x-guidance"]).toBeTruthy();
+    expect(openApiJson.paths["/health"]?.get?.security).toEqual([]);
+    expect(openApiJson.paths["/v1/sample/token-safety"]?.get?.security).toEqual([]);
+    expect(openApiJson.paths["/v1/token-safety"]?.get?.["x-payment-info"]?.protocols).toEqual([
+      "x402",
+    ]);
+    expect(openApiJson.paths["/v1/token-safety"]?.get?.["x-payment-info"]?.price?.mode).toBe(
+      "fixed"
+    );
+
+    const faviconSvg = await app.request("https://preflight.example.com/favicon.svg");
+    expect(faviconSvg.status).toBe(200);
+    const faviconIco = await app.request("https://preflight.example.com/favicon.ico");
+    expect(faviconIco.status).toBe(200);
 
     const llmsRes = await app.request("https://preflight.example.com/llms.txt");
     expect(llmsRes.status).toBe(200);
@@ -164,6 +202,15 @@ describe("PreFlight402 Hono App & x402 Integration", () => {
       expect(decoded.accepts[0].payTo).toBe(TEST_COLD_WALLET);
       expect(decoded.extensions?.bazaar?.info).toBeDefined();
       expect(decoded.extensions?.bazaar?.schema).toBeDefined();
+
+      const bodyJson = (await res.json()) as {
+        x402Version: number;
+        accepts: Array<{ network: string; payTo: string; amount: string }>;
+      };
+      expect(bodyJson.x402Version).toBe(2);
+      expect(bodyJson.accepts[0].payTo).toBe(TEST_COLD_WALLET);
+      expect(bodyJson.accepts[0].network).toBe("eip155:8453");
+      expect(Number(bodyJson.accepts[0].amount)).toBeGreaterThan(0);
     }
   });
 

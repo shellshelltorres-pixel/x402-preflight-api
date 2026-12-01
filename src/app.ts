@@ -28,8 +28,11 @@ import {
   ENDPOINT_CATALOG,
   buildLlmsTxt,
   buildOpenApiSpec,
+  buildWellKnownX402CompatManifest,
   buildWellKnownX402Manifest,
   findCatalogEntry,
+  resolveUsdcAssetAddress,
+  usdToUsdcAtomic,
 } from "./config/catalog.js";
 import {
   SsrfValidationError,
@@ -109,13 +112,27 @@ export function buildX402RoutesConfig(config: AppConfig): RoutesConfig {
         return {
           contentType: "application/json",
           body: {
-            error: "Payment Required",
-            protocol: "x402",
             x402Version: 2,
-            price: entry.price,
-            asset: "USDC",
-            network: config.network,
-            payTo: config.payToAddress,
+            error: "Payment required",
+            resource: {
+              url: `${origin}${entry.path}`,
+              description: entry.description,
+              mimeType: "application/json",
+            },
+            accepts: [
+              {
+                scheme: "exact",
+                network: config.network,
+                amount: usdToUsdcAtomic(entry.priceUsd),
+                asset: resolveUsdcAssetAddress(config.network),
+                payTo: config.payToAddress,
+                maxTimeoutSeconds: 300,
+                extra: {
+                  name: "USD Coin",
+                  version: "2",
+                },
+              },
+            ],
             sampleUrl: `${origin}/v1/sample/${entry.slug}`,
             discoveryUrl: `${origin}/.well-known/x402.json`,
           },
@@ -291,6 +308,11 @@ export function createApp(config: AppConfig, deps: AppDeps = {}) {
     });
   });
 
+  const renderWellKnownCompat = (requestUrl: string) => {
+    const origin = resolvePublicOrigin(requestUrl, config.basePublicUrl);
+    return buildWellKnownX402CompatManifest({ origin });
+  };
+
   const renderWellKnownManifest = (requestUrl: string) => {
     const origin = resolvePublicOrigin(requestUrl, config.basePublicUrl);
     return buildWellKnownX402Manifest({
@@ -301,8 +323,23 @@ export function createApp(config: AppConfig, deps: AppDeps = {}) {
     });
   };
 
-  app.get("/.well-known/x402", (c) => c.json(renderWellKnownManifest(c.req.url)));
+  app.get("/.well-known/x402", (c) => c.json(renderWellKnownCompat(c.req.url)));
   app.get("/.well-known/x402.json", (c) => c.json(renderWellKnownManifest(c.req.url)));
+
+  const FAVICON_SVG =
+    '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><rect width="64" height="64" rx="14" fill="#0f172a"/><text x="32" y="42" text-anchor="middle" font-family="monospace" font-size="24" font-weight="bold" fill="#38bdf8">402</text></svg>';
+
+  app.get("/favicon.svg", (c) => {
+    c.header("Content-Type", "image/svg+xml");
+    c.header("Cache-Control", "public, max-age=86400");
+    return c.body(FAVICON_SVG);
+  });
+
+  app.get("/favicon.ico", (c) => {
+    c.header("Content-Type", "image/svg+xml");
+    c.header("Cache-Control", "public, max-age=86400");
+    return c.body(FAVICON_SVG);
+  });
 
   app.get("/openapi.json", (c) => {
     const origin = resolvePublicOrigin(c.req.url, config.basePublicUrl);
