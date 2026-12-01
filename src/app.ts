@@ -3,6 +3,7 @@ import { cors } from "hono/cors";
 import { z } from "zod";
 import {
   HTTPFacilitatorClient,
+  getFacilitatorResponseError,
   type FacilitatorClient,
   type RoutesConfig,
 } from "@x402/core/server";
@@ -12,7 +13,11 @@ import {
   bazaarResourceServerExtension,
   declareDiscoveryExtension,
 } from "@x402/extensions/bazaar";
-import { paymentMiddleware, x402ResourceServer } from "@x402/hono";
+import {
+  paymentMiddlewareFromHTTPServer,
+  x402HTTPResourceServer,
+  x402ResourceServer,
+} from "@x402/hono";
 import {
   SUPPORTED_CHAIN_SLUGS,
   isNonZeroEvmAddress,
@@ -200,18 +205,49 @@ export function createApp(config: AppConfig, deps: AppDeps = {}) {
   if (deps.paymentMiddlewareOverride) {
     app.use("*", deps.paymentMiddlewareOverride);
   } else if (walletConfigured) {
-    const facilitatorClient =
-      deps.facilitatorClient ??
-      new HTTPFacilitatorClient({
-        url: config.facilitatorUrl,
-      });
+    let readyPaymentMiddleware: MiddlewareHandler | null = null;
 
-    const resourceServer = new x402ResourceServer(facilitatorClient)
-      .register(config.network as Network, new ExactEvmScheme())
-      .registerExtension(bazaarResourceServerExtension);
+    app.use("*", async (c, next) => {
+      if (!PAID_PATHS.has(c.req.path)) {
+        return next();
+      }
 
-    const routesConfig = buildX402RoutesConfig(config);
-    app.use("*", paymentMiddleware(routesConfig, resourceServer));
+      if (readyPaymentMiddleware) {
+        return readyPaymentMiddleware(c, next);
+      }
+
+      // Initialize strictly within the active paid request's I/O context so Cloudflare Workers
+      // never rejects a cross-request promise when a free route ran earlier in the isolate.
+      const facilitatorClient =
+        deps.facilitatorClient ??
+        new HTTPFacilitatorClient({
+          url: config.facilitatorUrl,
+        });
+
+      const resourceServer = new x402ResourceServer(facilitatorClient)
+        .register(config.network as Network, new ExactEvmScheme())
+        .registerExtension(bazaarResourceServerExtension);
+
+      const routesConfig = buildX402RoutesConfig(config);
+      const httpServer = new x402HTTPResourceServer(resourceServer, routesConfig);
+
+      try {
+        await httpServer.initialize();
+      } catch (error) {
+        const facilitatorError = getFacilitatorResponseError(error);
+        const detail = facilitatorError
+          ? facilitatorError.message
+          : error instanceof Error
+            ? error.message
+            : "Facilitator initialization failed";
+        return c.json({ error: "FACILITATOR_UNAVAILABLE", message: detail }, 502);
+      }
+
+      const mw = paymentMiddlewareFromHTTPServer(httpServer, undefined, undefined, false);
+      const result = await mw(c, next);
+      readyPaymentMiddleware = mw;
+      return result;
+    });
   }
 
   // --- Free Discovery & Documentation Routes ---

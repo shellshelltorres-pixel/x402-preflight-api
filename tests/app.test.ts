@@ -149,6 +149,45 @@ describe("PreFlight402 Hono App & x402 Integration", () => {
     }
   });
 
+  it("defers facilitator initialization until the first paid request and reuses it across paid routes", async () => {
+    let getSupportedCalls = 0;
+    const baseMock = createOfflineFacilitatorMock();
+    const trackingFacilitator: FacilitatorClient = {
+      ...baseMock,
+      getSupported: async () => {
+        getSupportedCalls += 1;
+        return baseMock.getSupported();
+      },
+    };
+
+    const app = createApp(
+      {
+        payToAddress: TEST_COLD_WALLET,
+        network: "eip155:8453",
+        facilitatorUrl: "https://facilitator.payai.network",
+      },
+      { facilitatorClient: trackingFacilitator }
+    );
+
+    const freeRes = await app.request("https://preflight.example.com/");
+    expect(freeRes.status).toBe(200);
+    expect(getSupportedCalls).toBe(0);
+
+    const firstPaid = await app.request(
+      `https://preflight.example.com/v1/token-safety?chain=base&address=${TEST_TOKEN}`,
+      { headers: { accept: "application/json" } }
+    );
+    expect(firstPaid.status).toBe(402);
+    expect(getSupportedCalls).toBe(1);
+
+    const secondPaid = await app.request(
+      `https://preflight.example.com/v1/dex-spread?chain=base&address=${TEST_TOKEN}`,
+      { headers: { accept: "application/json" } }
+    );
+    expect(secondPaid.status).toBe(402);
+    expect(getSupportedCalls).toBe(1);
+  });
+
   it("rejects SSRF target URLs with 400 before charging payment", async () => {
     const app = createApp(
       {
