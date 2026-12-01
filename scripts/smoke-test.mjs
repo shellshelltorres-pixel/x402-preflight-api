@@ -31,6 +31,10 @@ async function main() {
     "/health",
     "/.well-known/x402",
     "/.well-known/x402.json",
+    "/.well-known/mcp/server-card.json",
+    "/.well-known/mcp.json",
+    "/.well-known/agent-card.json",
+    "/.well-known/agent.json",
     "/openapi.json",
     "/v1/sample/token-safety",
     "/v1/sample/dex-spread",
@@ -81,6 +85,77 @@ async function main() {
     throw new Error(`Expected 400 SSRF rejection on /v1/x402-audit?url=http://127.0.0.1/secret, got ${ssrfRes.status}`);
   }
   console.log("  [PASS] GET /v1/x402-audit SSRF probe -> 400 rejected");
+
+  async function postMcp(rpcBody) {
+    const res = await fetch(`${baseUrl}/mcp`, {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        accept: "application/json, text/event-stream",
+      },
+      body: JSON.stringify(rpcBody),
+    });
+    if (res.status !== 200) {
+      throw new Error(`Expected 200 on POST /mcp (${rpcBody.method}), got ${res.status}`);
+    }
+    return res.json();
+  }
+
+  const mcpInit = await postMcp({
+    jsonrpc: "2.0",
+    id: 1,
+    method: "initialize",
+    params: { protocolVersion: "2025-03-26", capabilities: {} },
+  });
+  if (!mcpInit.result?.serverInfo?.name) {
+    throw new Error("MCP initialize missing serverInfo");
+  }
+  console.log("  [PASS] POST /mcp initialize -> 200 JSON-RPC");
+
+  const mcpList = await postMcp({ jsonrpc: "2.0", id: 2, method: "tools/list" });
+  if (!Array.isArray(mcpList.result?.tools) || mcpList.result.tools.length !== 6) {
+    throw new Error(`Expected 6 MCP tools, got ${mcpList.result?.tools?.length}`);
+  }
+  console.log("  [PASS] POST /mcp tools/list -> 6 tools");
+
+  const mcpCat = await postMcp({
+    jsonrpc: "2.0",
+    id: 3,
+    method: "tools/call",
+    params: { name: "preflight_catalog", arguments: {} },
+  });
+  if (mcpCat.result?.isError !== false) {
+    throw new Error("MCP preflight_catalog expected isError=false");
+  }
+  console.log("  [PASS] POST /mcp tools/call preflight_catalog -> free catalog");
+
+  const mcpUnpaid = await postMcp({
+    jsonrpc: "2.0",
+    id: 4,
+    method: "tools/call",
+    params: {
+      name: "token_safety",
+      arguments: { chain: "base", address: "0x833589fcd6edb6e08f4c7c32d4f71b54bda02913" },
+    },
+  });
+  if (
+    mcpUnpaid.result?.isError !== true ||
+    mcpUnpaid.result?.structuredContent?.accepts?.[0]?.network !== "eip155:8453"
+  ) {
+    throw new Error("MCP token_safety unpaid challenge missing Base x402 accepts");
+  }
+  console.log("  [PASS] POST /mcp tools/call token_safety -> x402 over-MCP challenge (eip155:8453)");
+
+  const mcpSsrf = await postMcp({
+    jsonrpc: "2.0",
+    id: 5,
+    method: "tools/call",
+    params: { name: "x402_audit", arguments: { url: "http://127.0.0.1/secret" } },
+  });
+  if (mcpSsrf.result?.isError !== true || mcpSsrf.result?.structuredContent?.accepts) {
+    throw new Error("MCP x402_audit SSRF probe should fail before billing without accepts");
+  }
+  console.log("  [PASS] POST /mcp tools/call x402_audit SSRF -> rejected before billing");
 
   console.log("All smoke checks passed.");
 }

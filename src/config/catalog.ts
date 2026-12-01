@@ -508,6 +508,114 @@ export function buildOpenApiSpec(params: {
   };
 }
 
+export function buildMcpServerCard(params: {
+  origin: string;
+  network: string;
+  payTo: string;
+}) {
+  return {
+    serverInfo: {
+      name: "preflight402",
+      title: "PreFlight402 Web3 Risk & x402 Audit",
+      version: "1.0.0",
+    },
+    description:
+      "Pre-trade EVM token safety, cross-DEX spread, wallet screening, and x402 endpoint audit tools via Streamable HTTP MCP and Base Mainnet USDC micropayments.",
+    transport: {
+      type: "streamable-http",
+      endpoint: `${params.origin}/mcp`,
+    },
+    capabilities: {
+      tools: true,
+      resources: false,
+      prompts: false,
+    },
+    authentication: {
+      required: false,
+      x402: {
+        version: 2,
+        network: params.network,
+        asset: "USDC",
+        assetAddress: resolveUsdcAssetAddress(params.network),
+        payTo: params.payTo,
+      },
+    },
+    documentationUrl: `${params.origin}/llms.txt`,
+    repository: "https://github.com/shellshelltorres-pixel/x402-preflight-api",
+    tools: [
+      {
+        name: "preflight_catalog",
+        description:
+          "List all PreFlight402 tools, supported EVM chains, USDC pricing, and discovery links (free).",
+        paid: false,
+      },
+      {
+        name: "preflight_sample",
+        description:
+          "Inspect a deterministic sample JSON response for any PreFlight402 tool before paying (free).",
+        paid: false,
+      },
+      ...ENDPOINT_CATALOG.map((item) => ({
+        name: item.slug.replace(/-/g, "_"),
+        description: item.description,
+        paid: true,
+        price: item.price,
+        priceUsd: item.priceUsd,
+        httpEndpoint: `${params.origin}${item.path}`,
+      })),
+    ],
+  };
+}
+
+export function buildAgentCard(params: {
+  origin: string;
+  network: string;
+  payTo: string;
+}) {
+  return {
+    name: "PreFlight402",
+    description:
+      "Autonomous pre-trade Web3 token safety, cross-DEX spread, counterparty wallet screening, and x402 endpoint auditing paid per request in Base USDC.",
+    url: params.origin,
+    version: "1.0.0",
+    documentationUrl: `${params.origin}/llms.txt`,
+    provider: {
+      organization: "PreFlight402",
+      url: "https://github.com/shellshelltorres-pixel/x402-preflight-api",
+    },
+    capabilities: {
+      streaming: false,
+      pushNotifications: false,
+      stateTransitionHistory: false,
+    },
+    defaultInputModes: ["application/json"],
+    defaultOutputModes: ["application/json"],
+    interfaces: {
+      openapi: `${params.origin}/openapi.json`,
+      mcp: `${params.origin}/mcp`,
+      mcpServerCard: `${params.origin}/.well-known/mcp/server-card.json`,
+      x402: `${params.origin}/.well-known/x402.json`,
+    },
+    payment: {
+      protocol: "x402",
+      version: 2,
+      network: params.network,
+      asset: "USDC",
+      assetAddress: resolveUsdcAssetAddress(params.network),
+      payTo: params.payTo,
+    },
+    skills: ENDPOINT_CATALOG.map((item) => ({
+      id: item.slug,
+      name: item.title,
+      description: `${item.description} (${item.price} USDC on ${params.network})`,
+      tags: item.tags,
+      inputSchema: item.inputSchema,
+      outputSchema: item.outputSchema,
+      examples: [item.inputExample],
+    })),
+  };
+}
+
 export function buildLlmsTxt(params: {
   origin: string;
   network: string;
@@ -523,6 +631,9 @@ export function buildLlmsTxt(params: {
     `Facilitator: ${params.facilitatorUrl}`,
     `OpenAPI: ${params.origin}/openapi.json`,
     `Discovery: ${params.origin}/.well-known/x402.json`,
+    `MCP Endpoint (Streamable HTTP): ${params.origin}/mcp`,
+    `MCP Server Card: ${params.origin}/.well-known/mcp/server-card.json`,
+    `A2A Agent Card: ${params.origin}/.well-known/agent-card.json`,
     "",
     "## Paid Endpoints (x402 HTTP 402 Micropayments)",
     ...ENDPOINT_CATALOG.map(

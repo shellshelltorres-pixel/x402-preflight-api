@@ -2,6 +2,7 @@
 
 Autonomous pre-trade Web3 risk, cross-DEX spread, counterparty screening, and x402 endpoint health API powered by **Cloudflare Workers** and the **x402 HTTP 402 Payment Protocol** on **Base Mainnet (`eip155:8453`, USDC)**.
 
+- **Live production URL:** `https://x402-preflight-api.shellshelltorres.workers.dev` (listed on **x402scan** — 11 resources)
 - **Infrastructure cost:** `$0/month` (Cloudflare Workers Free Tier + zero-API-key upstream providers)
 - **Payment model:** Permissionless pay-per-request USDC settled directly to `PAY_TO_ADDRESS`
 - **Supported EVM chains:** `base` (8453), `ethereum` (1), `arbitrum` (42161), `polygon` (137), `bsc` (56), `optimism` (10)
@@ -17,11 +18,34 @@ Autonomous pre-trade Web3 risk, cross-DEX spread, counterparty screening, and x4
 | `GET /v1/wallet-profile` | **$0.010** | `address` *(required)*, `chain` *(default: `base`)* | Combines GoPlus `address_security` threat labels with live RPC bytecode size, nonce, and native balance. |
 | `GET /v1/x402-audit` | **$0.005** | `url` *(required `https://...`)* | SSRF-hardened live audit checking HTTP `402` challenge validity, `payTo` address, network ID, `/.well-known/x402.json` manifest, and latency. |
 
+## Remote MCP Server (Streamable HTTP)
+
+AI agents and MCP clients can connect directly without local installation or API keys:
+
+- **Streamable HTTP endpoint:** `https://x402-preflight-api.shellshelltorres.workers.dev/mcp`
+- **Free tools:** `preflight_catalog`, `preflight_sample`
+- **Paid tools (`x402` v2 over MCP via `_meta["x402/payment"]` on Base USDC):** `token_safety` ($0.015), `dex_spread` ($0.010), `wallet_profile` ($0.010), `x402_audit` ($0.005)
+
+```json
+{
+  "mcpServers": {
+    "preflight402": {
+      "type": "streamable-http",
+      "url": "https://x402-preflight-api.shellshelltorres.workers.dev/mcp"
+    }
+  }
+}
+```
+
 ## Free Discovery & Sample Routes
 
 - `GET /` — API metadata, pricing, and quickstart links
 - `GET /health` — Worker status and wallet configuration check
+- `GET /.well-known/x402` — x402scan discovery manifest (`version: 1`)
 - `GET /.well-known/x402.json` — x402 v2 static discovery manifest (for x402scan & indexers)
+- `GET /.well-known/mcp/server-card.json` — MCP Server Card (SEP-1649/SEP-2127)
+- `GET /.well-known/agent-card.json` — A2A Agent Card for autonomous agent discovery
+- `POST /mcp` — Stateless Streamable HTTP MCP endpoint (JSON-RPC 2.0 + x402 v2 over MCP)
 - `GET /openapi.json` — OpenAPI 3.1.0 specification
 - `GET /llms.txt` — Agent-readable documentation & pricing summary
 - `GET /v1/sample/token-safety` | `dex-spread` | `wallet-profile` | `x402-audit` — Free sample responses
@@ -33,7 +57,7 @@ import { wrapFetchWithPayment } from "@x402/fetch";
 
 // Wrap fetch with your x402 EVM signer
 const res = await fetchWithPay(
-  "https://your-worker.workers.dev/v1/token-safety?chain=base&address=0x833589fcd6edb6e08f4c7c32d4f71b54bda02913"
+  "https://x402-preflight-api.shellshelltorres.workers.dev/v1/token-safety?chain=base&address=0x833589fcd6edb6e08f4c7c32d4f71b54bda02913"
 );
 const report = await res.json();
 console.log(report.verdict, report.riskScore, report.flags);

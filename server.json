@@ -1,0 +1,18 @@
+{
+  "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
+  "name": "io.github.shellshelltorres-pixel/x402-preflight-api",
+  "title": "PreFlight402 — Web3 Risk & x402 Audit",
+  "description": "Pre-trade EVM token safety, DEX spread, wallet screening & x402 audit via Base USDC micropayments.",
+  "version": "1.0.0",
+  "repository": {
+    "url": "https://github.com/shellshelltorres-pixel/x402-preflight-api",
+    "source": "github"
+  },
+  "websiteUrl": "https://x402-preflight-api.shellshelltorres.workers.dev",
+  "remotes": [
+    {
+      "type": "streamable-http",
+      "url": "https://x402-preflight-api.shellshelltorres.workers.dev/mcp"
+    }
+  ]
+}

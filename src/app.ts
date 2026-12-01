@@ -26,7 +26,9 @@ import {
 } from "./config/chains.js";
 import {
   ENDPOINT_CATALOG,
+  buildAgentCard,
   buildLlmsTxt,
+  buildMcpServerCard,
   buildOpenApiSpec,
   buildWellKnownX402CompatManifest,
   buildWellKnownX402Manifest,
@@ -34,6 +36,7 @@ import {
   resolveUsdcAssetAddress,
   usdToUsdcAtomic,
 } from "./config/catalog.js";
+import { createMcpHandler } from "./mcp.js";
 import {
   SsrfValidationError,
   UpstreamHttpError,
@@ -153,9 +156,21 @@ export function createApp(config: AppConfig, deps: AppDeps = {}) {
     "*",
     cors({
       origin: "*",
-      allowMethods: ["GET", "OPTIONS"],
-      allowHeaders: ["Content-Type", "PAYMENT-SIGNATURE", "X-PAYMENT"],
-      exposeHeaders: ["PAYMENT-REQUIRED", "PAYMENT-RESPONSE", "X-PAYMENT-RESPONSE"],
+      allowMethods: ["GET", "POST", "OPTIONS"],
+      allowHeaders: [
+        "Content-Type",
+        "Accept",
+        "MCP-Protocol-Version",
+        "Mcp-Session-Id",
+        "PAYMENT-SIGNATURE",
+        "X-PAYMENT",
+      ],
+      exposeHeaders: [
+        "Mcp-Session-Id",
+        "PAYMENT-REQUIRED",
+        "PAYMENT-RESPONSE",
+        "X-PAYMENT-RESPONSE",
+      ],
     })
   );
 
@@ -291,6 +306,9 @@ export function createApp(config: AppConfig, deps: AppDeps = {}) {
         openapi: `${origin}/openapi.json`,
         llmsTxt: `${origin}/llms.txt`,
         health: `${origin}/health`,
+        mcp: `${origin}/mcp`,
+        mcpServerCard: `${origin}/.well-known/mcp/server-card.json`,
+        agentCard: `${origin}/.well-known/agent-card.json`,
       },
     });
   });
@@ -325,6 +343,58 @@ export function createApp(config: AppConfig, deps: AppDeps = {}) {
 
   app.get("/.well-known/x402", (c) => c.json(renderWellKnownCompat(c.req.url)));
   app.get("/.well-known/x402.json", (c) => c.json(renderWellKnownManifest(c.req.url)));
+
+  const renderMcpServerCard = (requestUrl: string) => {
+    const origin = resolvePublicOrigin(requestUrl, config.basePublicUrl);
+    return buildMcpServerCard({
+      origin,
+      network: config.network,
+      payTo: config.payToAddress,
+    });
+  };
+
+  const renderAgentCard = (requestUrl: string) => {
+    const origin = resolvePublicOrigin(requestUrl, config.basePublicUrl);
+    return buildAgentCard({
+      origin,
+      network: config.network,
+      payTo: config.payToAddress,
+    });
+  };
+
+  app.get("/.well-known/mcp/server-card.json", (c) => c.json(renderMcpServerCard(c.req.url)));
+  app.get("/.well-known/mcp.json", (c) => c.json(renderMcpServerCard(c.req.url)));
+  app.get("/.well-known/agent-card.json", (c) => c.json(renderAgentCard(c.req.url)));
+  app.get("/.well-known/agent.json", (c) => c.json(renderAgentCard(c.req.url)));
+
+  const mcpHandler = createMcpHandler({
+    config,
+    walletConfigured,
+    fetchImpl,
+    facilitatorClient: deps.facilitatorClient,
+    resolveOrigin: (requestUrl) => resolvePublicOrigin(requestUrl, config.basePublicUrl),
+  });
+
+  app.post("/mcp", mcpHandler);
+
+  const mcpMethodNotAllowed = (requestUrl: string) => {
+    const origin = resolvePublicOrigin(requestUrl, config.basePublicUrl);
+    return {
+      error: "METHOD_NOT_ALLOWED",
+      message: "Use POST /mcp for stateless Streamable HTTP MCP JSON-RPC 2.0 requests.",
+      serverCard: `${origin}/.well-known/mcp/server-card.json`,
+    };
+  };
+
+  app.get("/mcp", (c) => {
+    c.header("Allow", "POST, OPTIONS");
+    return c.json(mcpMethodNotAllowed(c.req.url), 405);
+  });
+
+  app.delete("/mcp", (c) => {
+    c.header("Allow", "POST, OPTIONS");
+    return c.json(mcpMethodNotAllowed(c.req.url), 405);
+  });
 
   const FAVICON_SVG =
     '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><rect width="64" height="64" rx="14" fill="#0f172a"/><text x="32" y="42" text-anchor="middle" font-family="monospace" font-size="24" font-weight="bold" fill="#38bdf8">402</text></svg>';
